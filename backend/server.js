@@ -2,6 +2,8 @@ import express from 'express';
 import cors from 'cors';
 import mysql from 'mysql2/promise'; 
 import dotenv from 'dotenv'; 
+import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
 
 dotenv.config(); 
 
@@ -71,6 +73,89 @@ app.post('/api/patients', async (req, res) => {
     } catch (error) {
         console.error("Erreur lors de l'ajout du patient :", error);
         res.status(500).json({ erreur: "Impossible d'ajouter le patient." });
+    }
+});
+
+
+// Route pour inscrire un nouvel utilisateur
+app.post('/api/register', async (req, res) => {
+    const { email, username, password } = req.body;
+
+    // Vérification 
+    if (!email || !username || !password) {
+        return res.status(400).json({ message: "Veuillez remplir tous les champs." });
+    }
+
+    try {
+        // On crypte le mot de passe 
+        const hashedPassword = await bcrypt.hash(password, 10);
+
+        // On prépare la requête d'insertion
+        const sql = "INSERT INTO users (email, username, password) VALUES (?, ?, ?)";
+        
+        // CORRECTION ICI : On utilise "await pool.query"
+        const [result] = await pool.query(sql, [email, username, hashedPassword]);
+        
+        res.status(201).json({ 
+            message: "Utilisateur créé avec succès !", 
+            userId: result.insertId 
+        });
+
+    } catch (error) {
+        console.error("Erreur serveur (Register) :", error);
+        res.status(500).json({ message: "Erreur interne du serveur ou BDD." });
+    }
+});
+
+// Route pour la connexion (Login)
+app.post('/api/login', async (req, res) => { // Ajout de 'async' ici
+    const { email, password } = req.body;
+
+    // Vérification 
+    if (!email || !password) {
+        return res.status(400).json({ message: "Veuillez fournir un email et un mot de passe." });
+    }
+
+    try {
+        // CORRECTION ICI : On cherche l'utilisateur avec "await pool.query"
+        const sql = "SELECT * FROM users WHERE email = ?";
+        const [results] = await pool.query(sql, [email]);
+
+        // Si on ne trouve personne avec cet email
+        if (results.length === 0) {
+            return res.status(401).json({ message: "Email ou mot de passe incorrect." });
+        }
+
+        const user = results[0];
+
+        // On compare le mot de passe tapé avec le mot de passe crypté en BDD
+        const isPasswordValid = await bcrypt.compare(password, user.password);
+
+        if (!isPasswordValid) {
+            return res.status(401).json({ message: "Email ou mot de passe incorrect." });
+        }
+
+        // Si tout est bon, on crée le Token
+        const token = jwt.sign(
+            { id: user.id, email: user.email }, 
+            "MA_CLE_SECRETE_TRES_SECURISEE_POUR_MIP", 
+            { expiresIn: '24h' }
+        );
+
+        // On renvoie le succès et le token au frontend
+        res.status(200).json({
+            message: "Connexion réussie",
+            token: token,
+            user: {
+                id: user.id,
+                username: user.username,
+                email: user.email
+            }
+        });
+
+    } catch (error) {
+        console.error("Erreur de vérification (Login) :", error);
+        res.status(500).json({ message: "Erreur lors de la vérification du mot de passe." });
     }
 });
 
