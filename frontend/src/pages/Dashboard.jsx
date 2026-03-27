@@ -38,13 +38,15 @@ export default function Dashboard() {
               <div className="action-icon"><i className="fa-solid fa-user-plus"></i></div>
               <div className="action-text">Ajouter Patient</div>
           </div>
-          <div className="action-card">
-              <div className="action-icon"><i className="fa-solid fa-qrcode"></i></div>
-              <div className="action-text">Scanner Traçabilité</div>
-          </div>
-          <div className="action-card" onClick={() => navigate('/ajouter-implant')}>
+            <div className="action-card" onClick={() => navigate('/scanner-implant')}>
+            <div className="action-icon">
+                <i className="fa-solid fa-qrcode"></i> 
+            </div>
+            <p>Scanner Implant</p>
+            </div>
+          <div className="action-card" onClick={() => navigate('/tacabilite')}>
               <div className="action-icon"><i className="fa-solid fa-tooth"></i></div>
-              <div className="action-text">Scanner Implant</div>
+              <div className="action-text">Traçabilité</div>
           </div>
       </div>
     </div>

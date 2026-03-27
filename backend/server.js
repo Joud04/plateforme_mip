@@ -117,7 +117,6 @@ app.post('/api/login', async (req, res) => { // Ajout de 'async' ici
     }
 
     try {
-        // CORRECTION ICI : On cherche l'utilisateur avec "await pool.query"
         const sql = "SELECT * FROM users WHERE email = ?";
         const [results] = await pool.query(sql, [email]);
 
@@ -135,7 +134,7 @@ app.post('/api/login', async (req, res) => { // Ajout de 'async' ici
             return res.status(401).json({ message: "Email ou mot de passe incorrect." });
         }
 
-        // Si tout est bon, on crée le Token
+        // On crée le Token
         const token = jwt.sign(
             { id: user.id, email: user.email }, 
             "MA_CLE_SECRETE_TRES_SECURISEE_POUR_MIP", 
@@ -156,6 +155,58 @@ app.post('/api/login', async (req, res) => { // Ajout de 'async' ici
     } catch (error) {
         console.error("Erreur de vérification (Login) :", error);
         res.status(500).json({ message: "Erreur lors de la vérification du mot de passe." });
+    }
+});
+
+// Route pour récupérer les biomatériaux (Catalogue + Stock)
+app.get('/api/biomateriaux', async (req, res) => {
+    try {
+        const sql = `
+            SELECT 
+                i.id AS implant_id,
+                i.reference AS reference_implant,
+                i.summary AS description,
+                i.EAN14,
+                f.reference AS famille,
+                s.batch_number AS lot,
+                s.expiry_date AS peremption,
+                s.quantity AS quantite_stock
+            FROM implants i
+            LEFT JOIN implant_family f ON i.f_implantfamily = f.id
+            LEFT JOIN implant_allx_stock s ON s.f_sysimplant = i.id
+        `;
+        
+        const [materiaux] = await pool.query(sql);
+        res.status(200).json(materiaux);
+    } catch (error) {
+        console.error("Erreur lors de la récupération des biomatériaux :", error);
+        res.status(500).json({ erreur: "Impossible de récupérer les données des biomatériaux." });
+    }
+});
+
+// Route pour le registre de traçabilité
+app.get('/api/tracabilite', async (req, res) => {
+    try {
+        const sql = `
+            SELECT 
+                p.first_name, 
+                p.last_name, 
+                pi.date_treatment, 
+                pi.tooth_palmer_number, 
+                pi.batch_number, 
+                pi.expiry_date,
+                pi.b_failureswitch,
+                pi.comment
+            FROM patient_allx_implant pi
+            JOIN patients p ON pi.f_syspatient = p.id
+            ORDER BY pi.date_treatment DESC
+        `;
+        
+        const [registre] = await pool.query(sql);
+        res.status(200).json(registre);
+    } catch (error) {
+        console.error("Erreur lors de la récupération de la traçabilité :", error);
+        res.status(500).json({ erreur: "Impossible de récupérer le registre de traçabilité." });
     }
 });
 

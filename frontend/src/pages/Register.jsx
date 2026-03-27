@@ -1,29 +1,36 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import Header from '../components/Header'; 
+import React, { useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 
-export default function Register() {
+const Logo = () => (
+  <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
+    <div style={{
+      width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#3498db',
+      display: 'flex', justifyContent: 'center', alignItems: 'center',
+      color: 'white', fontWeight: 'bold', fontSize: '24px', boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
+    }}>
+      MIP
+    </div>
+  </div>
+);
+
+function Register() {
   const navigate = useNavigate();
-
-  // L'état pour stocker les infos 
   const [formData, setFormData] = useState({
     username: '',
     email: '',
     password: ''
   });
 
-  // Gestion de la saisie 
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData({ ...formData, [name]: value });
   };
 
-  // 3. Soumission du formulaire
   const handleSubmit = async (e) => {
     e.preventDefault();
-
+    
     try {
-      // On envoie les données à la nouvelle route backend qu'on vient de créer
+      // Appel au backend 
       const reponse = await fetch('http://localhost:5000/api/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -33,8 +40,7 @@ export default function Register() {
       const data = await reponse.json();
 
       if (reponse.ok) {
-        alert('Utilisateur créé avec succès !');
-        // On redirige vers la future page de connexion
+        alert('Compte créé avec succès ! Vous pouvez maintenant vous connecter.');
         navigate('/login'); 
       } else {
         alert(`Erreur : ${data.message}`);
@@ -46,59 +52,55 @@ export default function Register() {
   };
 
   return (
-    <div style={{ animation: 'fadeIn 0.3s' }}>
-      <Header title="Création du compte Administrateur" />
-      
-      <div className="form-container" style={{ maxWidth: '500px', margin: '0 auto', marginTop: '40px' }}>
+    <div style={{
+      display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh',
+      backgroundColor: '#f8fafc', fontFamily: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif'
+    }}>
+      <div style={{
+        maxWidth: '400px', width: '100%', padding: '40px', borderRadius: '12px',
+        boxShadow: '0 8px 16px rgba(0,0,0,0.05)', backgroundColor: 'white', border: '1px solid #e2e8f0'
+      }}>
+        <Logo />
+        <h1 style={{
+          textAlign: 'center', fontSize: '28px', fontWeight: 'bold', color: '#1e293b',
+          marginBottom: '30px', textTransform: 'uppercase', letterSpacing: '1px'
+        }}>
+          Création de compte
+        </h1>
+
         <form onSubmit={handleSubmit}>
-            <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}> 
-                
-                <div className="form-group">
-                    <label>Nom d'utilisateur</label>
-                    <input 
-                        type="text" 
-                        className="form-input" 
-                        name="username" 
-                        required
-                        value={formData.username} 
-                        onChange={handleChange} 
-                        placeholder="Ex: Dr. Dupont" 
-                    />
-                </div>
+          <div style={{ marginBottom: '20px' }}>
+            <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: '#64748b', marginBottom: '8px' }}>Nom d'utilisateur</label>
+            <input type="text" name="username" required value={formData.username} onChange={handleChange} placeholder="Ex: Dr. Dupont" 
+              style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '16px', boxSizing: 'border-box' }} />
+          </div>
 
-                <div className="form-group">
-                    <label>Email professionnel</label>
-                    <input 
-                        type="email" 
-                        className="form-input" 
-                        name="email" 
-                        required
-                        value={formData.email} 
-                        onChange={handleChange} 
-                        placeholder="contact@clinique.com" 
-                    />
-                </div>
+          <div style={{ marginBottom: '20px' }}>
+            <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: '#64748b', marginBottom: '8px' }}>Email professionnel</label>
+            <input type="email" name="email" required value={formData.email} onChange={handleChange} placeholder="contact@clinique.com" 
+              style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '16px', boxSizing: 'border-box' }} />
+          </div>
 
-                <div className="form-group">
-                    <label>Mot de passe</label>
-                    <input 
-                        type="password" 
-                        className="form-input" 
-                        name="password" 
-                        required
-                        value={formData.password} 
-                        onChange={handleChange} 
-                        placeholder="Votre mot de passe sécurisé" 
-                    />
-                </div>
-            </div>
-            
-            <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '20px' }}>
-                <i className="fa-solid fa-user-plus" style={{ marginRight: '8px' }}></i>
-                Créer le compte
-            </button>
+          <div style={{ marginBottom: '30px' }}>
+            <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: '#64748b', marginBottom: '8px' }}>Mot de passe</label>
+            <input type="password" name="password" required value={formData.password} onChange={handleChange} placeholder="••••••••" 
+              style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '16px', boxSizing: 'border-box' }} />
+          </div>
+          
+          <button type="submit" style={{
+            width: '100%', padding: '12px', borderRadius: '8px', backgroundColor: '#3498db', color: 'white',
+            fontWeight: 'bold', fontSize: '16px', border: 'none', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center'
+          }}>
+            <i className="fa-solid fa-user-plus" style={{ marginRight: '8px' }}></i> Créer le compte
+          </button>
         </form>
+
+        <div style={{ textAlign: 'center', marginTop: '25px', fontSize: '14px', color: '#64748b' }}>
+          Vous avez déjà un compte ? <Link to="/login" style={{ color: '#3498db', textDecoration: 'none', fontWeight: 'bold', marginLeft: '5px' }}>Se connecter</Link>
+        </div>
       </div>
     </div>
   );
 }
+
+export default Register;

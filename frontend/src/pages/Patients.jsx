@@ -19,7 +19,7 @@ export default function Patients() {
               <div className="action-text">Ajouter Patient</div>
           </div>
           
-          <div className="action-card" onClick={() => navigate('/ajouter-implant')}>
+          <div className="action-card" onClick={() => navigate('/scanner-implant')}>
               <div className="action-icon"><i className="fa-solid fa-tooth"></i></div>
               <div className="action-text">Ajouter Implant</div>
           </div>
