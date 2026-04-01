@@ -8,11 +8,6 @@ export default function Sidebar() {
             My Implant Passport
         </div>
 
-        <div className="search-box">
-            <i className="fa-solid fa-magnifying-glass"></i>
-            <input type="text" placeholder="Recherche..." />
-        </div>
-
         <ul className="nav-links">
             <li>
                 <NavLink to="/" className={({ isActive }) => isActive ? "nav-item active" : "nav-item"}>

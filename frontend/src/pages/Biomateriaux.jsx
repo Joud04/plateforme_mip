@@ -3,11 +3,11 @@ import React, { useState, useEffect } from 'react';
 export default function Biomateriaux() {
   const [materiaux, setMateriaux] = useState([]);
   const [chargement, setChargement] = useState(true);
+  const [recherche, setRecherche] = useState(''); // 🌟 NOUVEAU
 
   useEffect(() => {
     const fetchMateriaux = async () => {
       try {
-        // On appelle la nouvelle route backend
         const reponse = await fetch('http://localhost:5000/api/biomateriaux');
         if (reponse.ok) {
           const data = await reponse.json();
@@ -25,7 +25,6 @@ export default function Biomateriaux() {
     fetchMateriaux();
   }, []);
 
-  // Fonction pour formater la date(JJ/MM/AAAA)
   const formatDate = (dateString) => {
     if (!dateString) return "Non définie";
     const date = new Date(dateString);
@@ -33,6 +32,14 @@ export default function Biomateriaux() {
   };
 
   const themeColor = '#10b981';
+
+  // 🌟 NOUVEAU : Filtrage par Référence ou Famille
+  const materiauxFiltres = materiaux.filter(item => {
+    const ref = (item.reference_implant || '').toLowerCase();
+    const famille = (item.famille || '').toLowerCase();
+    const motCle = recherche.toLowerCase();
+    return ref.includes(motCle) || famille.includes(motCle);
+  });
 
   return (
     <div style={{ padding: '30px', animation: 'fadeIn 0.3s', backgroundColor: '#f8fafc', minHeight: '100vh' }}>
@@ -43,14 +50,28 @@ export default function Biomateriaux() {
           Stock des Biomatériaux
         </h2>
         
-        <button style={{
-          padding: '10px 20px', backgroundColor: themeColor, color: 'white', border: 'none', 
-          borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center',
-          boxShadow: '0 4px 6px rgba(16, 185, 129, 0.2)'
-        }}>
-          <i className="fa-solid fa-plus" style={{ marginRight: '8px' }}></i>
-          Ajouter au stock
-        </button>
+        <div style={{ display: 'flex', gap: '15px' }}>
+          {/* 🌟 LA BARRE DE RECHERCHE */}
+          <div style={{ display: 'flex', alignItems: 'center', backgroundColor: 'white', padding: '10px 15px', borderRadius: '8px', border: '1px solid #e2e8f0', width: '300px', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <i className="fa-solid fa-magnifying-glass" style={{ color: '#94a3b8', marginRight: '10px' }}></i>
+            <input
+                type="text"
+                placeholder="Chercher référence, famille..."
+                value={recherche}
+                onChange={(e) => setRecherche(e.target.value)}
+                style={{ border: 'none', outline: 'none', width: '100%', fontSize: '14px', color: '#1e293b' }}
+            />
+          </div>
+
+          <button style={{
+            padding: '10px 20px', backgroundColor: themeColor, color: 'white', border: 'none', 
+            borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center',
+            boxShadow: '0 4px 6px rgba(16, 185, 129, 0.2)'
+          }}>
+            <i className="fa-solid fa-plus" style={{ marginRight: '8px' }}></i>
+            Ajouter au stock
+          </button>
+        </div>
       </div>
 
       {chargement ? (
@@ -72,30 +93,26 @@ export default function Biomateriaux() {
               </tr>
             </thead>
             <tbody>
-              {materiaux.length === 0 ? (
+              {materiauxFiltres.length === 0 ? (
                 <tr>
                   <td colSpan="6" style={{ padding: '40px', textAlign: 'center', color: '#94a3b8' }}>
                     <i className="fa-solid fa-box-archive fa-3x" style={{ marginBottom: '15px', color: '#cbd5e1' }}></i>
                     <br/>
-                    Aucun biomatériau n'est actuellement enregistré.
+                    Aucun résultat trouvé dans le catalogue.
                   </td>
                 </tr>
               ) : (
-                materiaux.map((item, index) => (
+                materiauxFiltres.map((item, index) => (
                   <tr key={index} style={{ borderBottom: '1px solid #e2e8f0', transition: 'background-color 0.2s' }} onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#f8fafc'} onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}>
                     
                     <td style={{ padding: '16px', fontWeight: 'bold', color: '#1e293b' }}>{item.reference_implant}</td>
-                    
                     <td style={{ padding: '16px', color: '#475569' }}>{item.description || '-'}</td>
-                    
                     <td style={{ padding: '16px' }}>
                       <span style={{ backgroundColor: '#e2e8f0', color: '#475569', padding: '4px 10px', borderRadius: '6px', fontSize: '13px' }}>
                         {item.famille || 'Non classé'}
                       </span>
                     </td>
-                    
                     <td style={{ padding: '16px', color: '#64748b', fontSize: '13px', fontFamily: 'monospace' }}>{item.EAN14 || '-'}</td>
-                    
                     <td style={{ padding: '16px', fontSize: '14px' }}>
                       {item.lot ? (
                         <>
@@ -106,7 +123,6 @@ export default function Biomateriaux() {
                         <span style={{ color: '#94a3b8' }}>Pas de lot actif</span>
                       )}
                     </td>
-
                     <td style={{ padding: '16px' }}>
                       {item.quantite_stock > 0 ? (
                         <span style={{ backgroundColor: '#d1fae5', color: '#065f46', padding: '6px 12px', borderRadius: '20px', fontSize: '13px', fontWeight: 'bold' }}>

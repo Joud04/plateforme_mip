@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 export default function AddPatient() {
   const navigate = useNavigate();
 
-  //On crée une "mémoire" pour stocker ce que l'utilisateur tape
+  // On crée une "mémoire" pour stocker ce que l'utilisateur tape
   const [formData, setFormData] = useState({
     civility: '', 
     nom: '',
@@ -26,9 +26,17 @@ export default function AddPatient() {
     e.preventDefault(); // Empêche la page de se recharger
 
     try {
+      // 🌟 NOUVEAU : On récupère l'ID du docteur connecté 🌟
+      const userStr = localStorage.getItem('user');
+      const currentUser = userStr ? JSON.parse(userStr) : null;
+      const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
+
       const reponse = await fetch('http://localhost:5000/api/patients', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 
+          'Content-Type': 'application/json',
+          'f-sysdoctor': doctorId // 🌟 NOUVEAU : On envoie le badge à la base de données 🌟
+        },
         body: JSON.stringify(formData) // On transforme nos données en texte JSON
       });
 
@@ -56,7 +64,6 @@ export default function AddPatient() {
         <form onSubmit={handleSubmit}>
             <div className="form-grid">
                 
-                {/* NOUVEAU : Champ Civilité */}
                 <div className="form-group">
                     <label>Civilité</label>
                     <select 

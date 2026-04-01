@@ -11,13 +11,27 @@ export default function AjouterDocuments() {
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
 
-  // Charger la liste des patients pour le menu déroulant
+  // Charger la liste des patients pour le menu déroulant (SÉCURISÉ)
   useEffect(() => {
     const fetchPatients = async () => {
       try {
-        // Assurez-vous d'avoir cette route dans votre backend pour lister les patients
-        const res = await fetch('http://localhost:5000/api/patients');
-        if (res.ok) setPatients(await res.json());
+        // 1. Récupérer le badge du docteur connecté
+        const userStr = localStorage.getItem('user');
+        const currentUser = userStr ? JSON.parse(userStr) : null;
+        const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
+
+        // 2. Envoyer la requête avec le badge dans les headers
+        const res = await fetch('http://localhost:5000/api/patients', {
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            'f-sysdoctor': doctorId
+          }
+        });
+        
+        if (res.ok) {
+            setPatients(await res.json());
+        }
       } catch (err) {
         console.error("Erreur chargement patients", err);
       }
@@ -34,22 +48,28 @@ export default function AjouterDocuments() {
 
     setIsUploading(true);
 
-    // Pour envoyer un fichier en React, on doit utiliser FormData (pas JSON)
     const data = new FormData();
     data.append('fichier', fichier);
     data.append('id_patient', formData.id_patient);
     data.append('type_document', formData.type_document);
 
-    try {
+try {
+      // 🌟 NOUVEAU : On récupère le badge du docteur connecté
+      const userStr = localStorage.getItem('user');
+      const currentUser = userStr ? JSON.parse(userStr) : null;
+      const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
+
       const response = await fetch('http://localhost:5000/api/upload-document', {
         method: 'POST',
-        // Note: Ne PAS mettre de header 'Content-Type', le navigateur le gère tout seul avec FormData
+        headers: {
+          'f-sysdoctor': doctorId // 🌟 NOUVEAU : On envoie le badge (mais on ne met pas de Content-Type !)
+        },
         body: data
       });
 
       if (response.ok) {
         alert("Document ajouté avec succès au dossier de traçabilité !");
-        navigate('/tracabilite'); // On redirige vers le registre
+        navigate('/tracabilite'); 
       } else {
         alert("Erreur lors de l'envoi.");
       }
@@ -131,4 +151,4 @@ export default function AjouterDocuments() {
       </div>
     </div>
   );
-} 
+}

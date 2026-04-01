@@ -33,7 +33,7 @@ export default function Register() {
       const data = await reponse.json();
 
       if (reponse.ok) {
-        alert('🎉 Compte créé avec succès ! Vous pouvez maintenant vous connecter.');
+        alert('Compte créé avec succès ! Vous pouvez maintenant vous connecter.');
         navigate('/login'); 
       } else {
         alert(`Erreur : ${data.message}`);
