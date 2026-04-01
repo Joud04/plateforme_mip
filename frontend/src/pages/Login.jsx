@@ -6,6 +6,7 @@ import logoMIP from '../assets/logo.jpg';
 export default function Login({ onLogin }) {
   const navigate = useNavigate();
 
+  // Pour la connexion, on n'a besoin QUE de l'email et du mot de passe
   const [formData, setFormData] = useState({
     email: '',
     password: ''
@@ -16,7 +17,7 @@ export default function Login({ onLogin }) {
     setFormData({ ...formData, [name]: value });
   };
 
-const handleSubmit = async (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     try {
       const reponse = await fetch('http://localhost:5000/api/login', {
@@ -27,13 +28,13 @@ const handleSubmit = async (e) => {
       const data = await reponse.json();
 
       if (reponse.ok) {
-        //Stocker le token de sécurité
+        // Stocker le token de sécurité
         localStorage.setItem('token', data.token);
         
-        //Stocker les infos du profil 
+        // Stocker les infos du profil (Le backend nous dit si c'est un docteur ou un admin ici !)
         localStorage.setItem('user', JSON.stringify(data.user));
         
-        // Débloque l'application et on navigue vers l'accueil
+        // Débloque l'application et navigue vers l'accueil
         onLogin();
         navigate('/'); 
       } else {
@@ -124,7 +125,7 @@ const handleSubmit = async (e) => {
           <div style={{ marginTop: '32px', fontSize: '14px', color: '#64748b' }}>
             Pas encore de compte ? 
             <Link to="/register" style={{ color: greenMain, textDecoration: 'none', fontWeight: '600', marginLeft: '5px' }}>
-              Créer un administrateur
+              Créer un compte
             </Link>
           </div>
         </div>
@@ -139,7 +140,7 @@ const handleSubmit = async (e) => {
         <i className="fa-solid fa-laptop-medical" style={{ fontSize: '100px', marginBottom: '40px', color: 'rgba(255,255,255,0.9)' }}></i>
         
         <h2 style={{ fontSize: '36px', fontWeight: 'bold', marginBottom: '24px', letterSpacing: '-0.5px' }}>
-          La traçabilité implantaire 1digitalisée
+          La traçabilité implantaire digitalisée
         </h2>
         <p style={{ fontSize: '18px', maxWidth: '80%', lineHeight: '1.6', color: 'rgba(255,255,255,0.8)' }}>
           MIP centralise vos dossiers patients, sécurise la traçabilité de vos biomatériaux et optimise le suivi de vos implants en une seule interface intelligente.

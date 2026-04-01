@@ -44,7 +44,7 @@ export default function Dashboard() {
             </div>
             <p>Scanner Implant</p>
             </div>
-          <div className="action-card" onClick={() => navigate('/tacabilite')}>
+          <div className="action-card" onClick={() => navigate('/ajouter-documents')}>
               <div className="action-icon"><i className="fa-solid fa-tooth"></i></div>
               <div className="action-text">Traçabilité</div>
           </div>

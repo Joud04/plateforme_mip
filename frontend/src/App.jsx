@@ -9,6 +9,7 @@ import PatientList from './pages/PatientList';
 import Biomateriaux from './pages/Biomateriaux';
 import ScannerImplant from './pages/ScannerImplant';
 import Tracabilite from './pages/Tracabilite';
+import AjouterDocuments from './pages/AjouterDoc';
 
 import Register from './pages/Register';
 import Login from './pages/Login';
@@ -44,6 +45,7 @@ function App() {
             <Route path="/biomateriaux" element={<Biomateriaux />} />
             <Route path="/scanner-implant" element={<ScannerImplant />} />
             <Route path="/tracabilite" element={<Tracabilite />} />
+            <Route path="/ajouter-documents" element={<AjouterDocuments />} />
             
             <Route path="/login" element={<Navigate to="/" />} />
             <Route path="/register" element={<Navigate to="/" />} />

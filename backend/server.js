@@ -4,6 +4,9 @@ import mysql from 'mysql2/promise';
 import dotenv from 'dotenv'; 
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import multer from 'multer';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
 dotenv.config(); 
 
@@ -23,6 +26,52 @@ const pool = mysql.createPool({
     connectionLimit: 10,
     queueLimit: 0
 });
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Autoriser le navigateur à lire les fichiers du dossier uploads
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+
+// Configuration de Multer pour nommer et ranger les fichiers
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, 'uploads/'); 
+    },
+    filename: (req, file, cb) => {
+        // On donne un nom unique basé sur la date pour éviter d'écraser des fichiers
+        cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + path.extname(file.originalname));
+    }
+});
+const upload = multer({ storage: storage });
+
+// Route pour uploader un document de traçabilité
+app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
+    try {
+        const { id_patient, type_document } = req.body; // Données envoyées avec le fichier
+        
+        if (!req.file) {
+            return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
+        }
+
+        const fileUrl = `/uploads/${req.file.filename}`;
+
+        // Exemple : On enregistre le lien du document dans le dossier du patient
+        const sql = `
+            UPDATE patient_allx_implant 
+            SET attached_doc_url = ?, attached_doc_datetime = NOW() 
+            WHERE f_syspatient = ? 
+            ORDER BY id DESC LIMIT 1
+        `; // Met à jour le dernier implant du patient
+        
+        await pool.query(sql, [fileUrl, id_patient]);
+
+        res.status(200).json({ message: "Document sauvegardé avec succès !", url: fileUrl });
+    } catch (error) {
+        console.error("Erreur d'upload :", error);
+        res.status(500).json({ message: "Erreur lors de l'enregistrement du document." });
+    }
+}); 
 
 //Route d'accueil
 app.get('/', (req, res) => {
@@ -77,33 +126,47 @@ app.post('/api/patients', async (req, res) => {
 });
 
 
-// Route pour inscrire un nouvel utilisateur
+// Route pour la création de compte (Register)
 app.post('/api/register', async (req, res) => {
-    const { email, username, password } = req.body;
-
-    // Vérification 
-    if (!email || !username || !password) {
-        return res.status(400).json({ message: "Veuillez remplir tous les champs." });
-    }
-
     try {
-        // On crypte le mot de passe 
-        const hashedPassword = await bcrypt.hash(password, 10);
+        // On récupère TOUTES les infos du formulaire
+        const { username, email, password, role, civility, medical_assoc_number, f_country } = req.body;
 
-        // On prépare la requête d'insertion
-        const sql = "INSERT INTO users (email, username, password) VALUES (?, ?, ?)";
-        
-        // CORRECTION ICI : On utilise "await pool.query"
-        const [result] = await pool.query(sql, [email, username, hashedPassword]);
-        
-        res.status(201).json({ 
-            message: "Utilisateur créé avec succès !", 
-            userId: result.insertId 
-        });
+        if (role === 'docteur') {
+            const nomParts = username.split(' ');
+            const firstName = nomParts[0];
+            const lastName = nomParts.slice(1).join(' ') || 'Inconnu';
+
+            // On utilise les VRAIES valeurs envoyées par le formulaire !
+            const sqlInsertDoctor = `
+                INSERT INTO doctors (
+                    civility, first_name, last_name, email, medical_assoc_number, 
+                    f_country, subscription_date, datetime_insert, f_user_insert, f_user_update, datetime_update
+                ) 
+                VALUES (?, ?, ?, ?, ?, ?, CURDATE(), NOW(), 1, 1, NOW())
+            `;
+            const [doctorResult] = await pool.query(sqlInsertDoctor, [civility, firstName, lastName, email, medical_assoc_number, f_country]);
+            
+            const newDoctorId = doctorResult.insertId;
+
+            const sqlInsertUser = 'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)';
+            await pool.query(sqlInsertUser, [username, email, password, newDoctorId]);
+
+            return res.status(201).json({ message: 'Compte Docteur créé avec succès !' });
+
+        } else {
+            const sqlInsertAdmin = 'INSERT INTO users (username, email, password) VALUES (?, ?, ?)';
+            await pool.query(sqlInsertAdmin, [username, email, password]);
+
+            return res.status(201).json({ message: 'Compte Administrateur créé avec succès !' });
+        }
 
     } catch (error) {
-        console.error("Erreur serveur (Register) :", error);
-        res.status(500).json({ message: "Erreur interne du serveur ou BDD." });
+        console.error("Erreur lors de l'inscription :", error);
+        if (error.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ message: 'Cet email est déjà utilisé.' });
+        }
+        res.status(500).json({ message: 'Erreur lors de la création du compte.' });
     }
 });
 
