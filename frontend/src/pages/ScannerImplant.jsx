@@ -11,7 +11,6 @@ export default function ScannerTracabilite() {
     e.preventDefault();
     if (codeScan) {
       alert(`Recherche de l'implant EAN14/Lot : ${codeScan}`);
-      // Ici, plus tard, on fera un fetch vers le backend pour trouver l'implant
     }
   };
 

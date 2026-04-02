@@ -31,7 +31,7 @@ export default function Login({ onLogin }) {
         // Stocker le token de sécurité
         localStorage.setItem('token', data.token);
         
-        // Stocker les infos du profil (Le backend nous dit si c'est un docteur ou un admin ici !)
+        // Stocker les infos du profil (Le backend nous dit si c'est un docteur ou un admin ici)
         localStorage.setItem('user', JSON.stringify(data.user));
         
         // Débloque l'application et navigue vers l'accueil

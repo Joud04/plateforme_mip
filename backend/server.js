@@ -50,7 +50,7 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
     try {
         const { id_patient, type_document } = req.body; 
         
-        // 🌟 On récupère le docteur qui a envoyé le fichier
+        // On récupère le docteur qui a envoyé le fichier
         const sysdoctor = req.headers['f-sysdoctor'];
         const docId = (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') ? sysdoctor : 1; // 1 par défaut si Admin
         
@@ -60,7 +60,7 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
 
         const fileUrl = `/uploads/${req.file.filename}`;
 
-        // 1. On essaie de mettre à jour le dernier implant du patient
+        // On essaie de mettre à jour le dernier implant du patient
         const sqlUpdate = `
             UPDATE patient_allx_implant 
             SET attached_doc_url = ?, attached_doc_datetime = NOW() 
@@ -69,20 +69,20 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
         `;
         const [result] = await pool.query(sqlUpdate, [fileUrl, id_patient]);
 
-// 2. 🌟 LA MAGIE : On crée la ligne intelligemment
+//On crée la ligne
         if (result.affectedRows === 0) {
             
-            // Étape A : On cherche un "vrai" ID d'implant qui existe dans votre catalogue
+            //On cherche un vrai ID d'implant qui existe dans le catalogue
             const [implantExiste] = await pool.query("SELECT id FROM implants LIMIT 1");
             
-            // Sécurité : Si votre catalogue d'implants est 100% vide, on bloque proprement
+            // Sécurité : Si le catalogue d'implants est vide on bloque 
             if (implantExiste.length === 0) {
                 return res.status(400).json({ message: "Impossible d'ajouter le document : votre catalogue d'implants est totalement vide en base de données." });
             }
             
             const vraiImplantId = implantExiste[0].id; // On récupère l'ID qui existe vraiment
 
-            // Étape B : On insère avec ce vrai ID (vraiImplantId)
+            // On insère avec ce vrai ID (vraiImplantId)
             const sqlInsert = `
                 INSERT INTO patient_allx_implant (
                     f_syspatient, f_sysdoctor, f_sysimplant, tooth_palmer_number, attached_doc_url, attached_doc_datetime, 
@@ -92,7 +92,6 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
                 VALUES (?, ?, ?, 0, ?, NOW(), CURDATE(), 'Doc importé', CURDATE(), ?, 1, NOW(), 1, NOW())
             `;
             
-            // Attention ici, on a remplacé le "1" en dur par "vraiImplantId" (le 3ème point d'interrogation)
             await pool.query(sqlInsert, [id_patient, docId, vraiImplantId, fileUrl, type_document]);
         }
 
@@ -151,27 +150,25 @@ app.get('/api/patients', async (req, res) => {
 
 // Ajouter un nouveau patient
 app.post('/api/patients', async (req, res) => {
-    // 💡 Astuce : 'first_name' = prénom, 'last_name' = nom
     const { prenom, nom, email, civility } = req.body; 
     
     // On récupère le badge du docteur qui crée ce patient
     const sysdoctor = req.headers['f-sysdoctor']; 
 
     try {
-        // 1. On insère le patient avec toutes les colonnes de traçabilité obligatoires
+        // On insère le patient avec toutes les colonnes de traçabilité obligatoires
         const requetePatient = `
             INSERT INTO patients (
                 first_name, last_name, email, civility,
                 datetime_insert, f_user_insert, datetime_update, f_user_update
             ) VALUES (?, ?, ?, ?, NOW(), 1, NOW(), 1)
         `;
-        // On met bien prenom d'abord pour first_name, et nom pour last_name
         const valeursPatient = [prenom, nom, email, civility]; 
 
         const [resultat] = await pool.query(requetePatient, valeursPatient);
         const newPatientId = resultat.insertId;
 
-// 2. Lier le patient au docteur (SEULEMENT si c'est un docteur qui le crée)
+// Lier le patient au docteur seulement si c'est un docteur qui le crée
         if (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') {
             const requeteLiaison = `
                 INSERT INTO patient_allx_doctor (
@@ -196,9 +193,26 @@ app.post('/api/register', async (req, res) => {
     try {
         const { username, email, password, role, civility, medical_assoc_number, f_country } = req.body;
 
-        // 🌟 C'EST ICI LA MAGIE : On crypte le mot de passe avant de l'envoyer à la base
+        //On crypte le mot de passe avant de l'envoyer à la base
         const saltRounds = 10;
         const hashedPassword = await bcrypt.hash(password, saltRounds);
+
+        if (role === 'patient') {
+            //On vérifie si le docteur a bien créé un dossier avec cet email
+            const [dossiersExistants] = await pool.query('SELECT id FROM patients WHERE email = ?', [email]);
+            
+            if (dossiersExistants.length === 0) {
+                return res.status(400).json({ message: "Aucun dossier trouvé avec cet email. Votre praticien doit d'abord créer votre fiche." });
+            }
+            
+            const patientId = dossiersExistants[0].id; // On récupère son ID dans la table patients
+
+            //On lui crée ses accès de connexion
+            const sqlInsertUser = 'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)';
+            await pool.query(sqlInsertUser, [username, email, hashedPassword, patientId]);
+
+            return res.status(201).json({ message: 'Espace Patient activé avec succès !' });
+        }
 
         if (role === 'docteur') {
             const nomParts = username.split(' ');
@@ -216,14 +230,13 @@ app.post('/api/register', async (req, res) => {
             
             const newDoctorId = doctorResult.insertId;
 
-            // 🌟 ATTENTION ICI : On utilise "hashedPassword" et pas "password"
+            //On utilise "hashedPassword" 
             const sqlInsertUser = 'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)';
             await pool.query(sqlInsertUser, [username, email, hashedPassword, newDoctorId]);
 
             return res.status(201).json({ message: 'Compte Docteur créé avec succès !' });
 
         } else {
-            // 🌟 ATTENTION ICI AUSSI : On utilise "hashedPassword"
             const sqlInsertAdmin = 'INSERT INTO users (username, email, password) VALUES (?, ?, ?)';
             await pool.query(sqlInsertAdmin, [username, email, hashedPassword]);
 
@@ -240,7 +253,7 @@ app.post('/api/register', async (req, res) => {
 });
 
 // Route pour la connexion (Login)
-app.post('/api/login', async (req, res) => { // Ajout de 'async' ici
+app.post('/api/login', async (req, res) => {
     const { email, password } = req.body;
 
     // Vérification 
@@ -281,7 +294,8 @@ app.post('/api/login', async (req, res) => { // Ajout de 'async' ici
                 id: user.id,
                 username: user.username,
                 email: user.email,
-                f_sysdoctor: user.f_sysdoctor // 🌟 CRUCIAL : On dit au frontend si c'est un docteur !
+                f_sysdoctor: user.f_sysdoctor, //Renvoyer si c'est un docteur
+                f_syspatient: user.f_syspatient //Renvoyer si c'est un patient
             }
         });
 
@@ -321,8 +335,8 @@ app.get('/api/biomateriaux', async (req, res) => {
 app.get('/api/tracabilite', async (req, res) => {
     try {
         const sysdoctor = req.headers['f-sysdoctor'];
+        const syspatient = req.headers['f-syspatient']; 
         
-        // 🌟 LA CORRECTION EST ICI : On ajoute pi.attached_doc_url
         let sql = `
             SELECT p.first_name, p.last_name, pi.date_treatment, pi.tooth_palmer_number, 
                    pi.batch_number, pi.expiry_date, pi.b_failureswitch, pi.comment,
@@ -332,8 +346,13 @@ app.get('/api/tracabilite', async (req, res) => {
         `;
         let params = [];
 
-        // Filtrage pour le Docteur
-        if (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') {
+        //Si c'est un patient, il ne voit QUE LUI
+        if (syspatient && syspatient !== 'null' && syspatient.trim() !== '') {
+            sql += ` WHERE pi.f_syspatient = ?`;
+            params.push(syspatient);
+        }
+        // Sinon, si c'est un docteur, il voit ses patients
+        else if (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') {
             sql += ` WHERE pi.f_sysdoctor = ?`;
             params.push(sysdoctor);
         }

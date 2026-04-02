@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 export default function Biomateriaux() {
   const [materiaux, setMateriaux] = useState([]);
   const [chargement, setChargement] = useState(true);
-  const [recherche, setRecherche] = useState(''); // 🌟 NOUVEAU
+  const [recherche, setRecherche] = useState('');
 
   useEffect(() => {
     const fetchMateriaux = async () => {
@@ -33,7 +33,7 @@ export default function Biomateriaux() {
 
   const themeColor = '#10b981';
 
-  // 🌟 NOUVEAU : Filtrage par Référence ou Famille
+  //Filtrage par Référence ou Famille
   const materiauxFiltres = materiaux.filter(item => {
     const ref = (item.reference_implant || '').toLowerCase();
     const famille = (item.famille || '').toLowerCase();
@@ -51,7 +51,7 @@ export default function Biomateriaux() {
         </h2>
         
         <div style={{ display: 'flex', gap: '15px' }}>
-          {/* 🌟 LA BARRE DE RECHERCHE */}
+          {/*La barre de recherche*/}
           <div style={{ display: 'flex', alignItems: 'center', backgroundColor: 'white', padding: '10px 15px', borderRadius: '8px', border: '1px solid #e2e8f0', width: '300px', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
             <i className="fa-solid fa-magnifying-glass" style={{ color: '#94a3b8', marginRight: '10px' }}></i>
             <input

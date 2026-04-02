@@ -7,7 +7,7 @@ export default function PatientList() {
   
   const [patients, setPatients] = useState([]);
   const [chargement, setLoading] = useState(true);
-  const [recherche, setRecherche] = useState(''); // CORRIGÉ : On part sur une recherche vide
+  const [recherche, setRecherche] = useState(''); 
 
   useEffect(() => {
     const fetchPatients = async () => {
@@ -40,7 +40,7 @@ export default function PatientList() {
     fetchPatients();
   }, []);
 
-  // Filtrage robuste
+  // Filtrage 
   const patientsFiltres = patients.filter(patient => {
     const nom = (patient.last_name || patient.nom || '').toLowerCase();
     const prenom = (patient.first_name || patient.prenom || '').toLowerCase();

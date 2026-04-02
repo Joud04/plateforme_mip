@@ -11,16 +11,16 @@ export default function AjouterDocuments() {
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
 
-  // Charger la liste des patients pour le menu déroulant (SÉCURISÉ)
+  // Charger la liste des patients pour le menu déroulant 
   useEffect(() => {
     const fetchPatients = async () => {
       try {
-        // 1. Récupérer le badge du docteur connecté
+        // Récupérer le badge du docteur connecté
         const userStr = localStorage.getItem('user');
         const currentUser = userStr ? JSON.parse(userStr) : null;
         const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
 
-        // 2. Envoyer la requête avec le badge dans les headers
+        // Envoyer la requête avec le badge dans les headers
         const res = await fetch('http://localhost:5000/api/patients', {
           method: 'GET',
           headers: {
@@ -54,7 +54,7 @@ export default function AjouterDocuments() {
     data.append('type_document', formData.type_document);
 
 try {
-      // 🌟 NOUVEAU : On récupère le badge du docteur connecté
+      // On récupère le badge du docteur connecté
       const userStr = localStorage.getItem('user');
       const currentUser = userStr ? JSON.parse(userStr) : null;
       const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
@@ -62,7 +62,7 @@ try {
       const response = await fetch('http://localhost:5000/api/upload-document', {
         method: 'POST',
         headers: {
-          'f-sysdoctor': doctorId // 🌟 NOUVEAU : On envoie le badge (mais on ne met pas de Content-Type !)
+          'f-sysdoctor': doctorId // On envoie le badge 
         },
         body: data
       });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
 import Sidebar from './components/Sidebar';
@@ -10,12 +10,14 @@ import Biomateriaux from './pages/Biomateriaux';
 import ScannerImplant from './pages/ScannerImplant';
 import Tracabilite from './pages/Tracabilite';
 import AjouterDocuments from './pages/AjouterDoc';
+import PatientPortal from './pages/PatientPortal';
 
 import Register from './pages/Register';
 import Login from './pages/Login';
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  //On vérifie si l'utilisateur est déjà connecté au lieu de mettre false par défaut
+  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('token'));
 
   // Zone publique
   if (!isAuthenticated) {
@@ -32,6 +34,24 @@ function App() {
   }
 
   // Zone privée (connectée)
+  const userStr = localStorage.getItem('user');
+  const currentUser = userStr ? JSON.parse(userStr) : null;
+  const isPatient = currentUser && currentUser.f_syspatient; // On détecte si c'est un patient
+
+  // Route spécifique pour un patient
+  if (isPatient) {
+    return (
+      <Router>
+        <Routes>
+          {/* Le patient n'a accès qu'à son portail. S'il tente une autre URL, il revient à la racine */}
+          <Route path="/" element={<PatientPortal />} />
+          <Route path="*" element={<Navigate to="/" />} />
+        </Routes>
+      </Router>
+    );
+  }
+
+  // Route pour les docteurs et admins
   return (
     <Router>
       <div style={{ display: 'flex', height: '100vh', width: '100vw', backgroundColor: '#F3F5F7' }}>

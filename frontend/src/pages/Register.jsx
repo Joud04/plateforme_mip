@@ -5,15 +5,14 @@ import logoMIP from '../assets/logo.jpg';
 export default function Register() {
   const navigate = useNavigate();
   
-  // On ajoute les nouveaux champs avec des valeurs par défaut pour les listes déroulantes
   const [formData, setFormData] = useState({
     username: '',
     email: '',
     password: '',
     role: 'docteur',
-    civility: '1', // 1 = Dr, par exemple
+    civility: '1', 
     medical_assoc_number: '',
-    f_country: '1' // 1 = France, par exemple
+    f_country: '1' 
   });
 
   const handleChange = (e) => {
@@ -49,13 +48,10 @@ export default function Register() {
   const greenDark = '#064e3b';
 
 return (
-    // 1. Le conteneur principal prend exactement 100% de l'écran et on bloque le scroll global
     <div style={{ display: 'flex', height: '100vh', width: '100vw', margin: 0, padding: 0, fontFamily: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif', overflow: 'hidden' }}>
       
-      {/* 2. PARTIE GAUCHE : C'est elle qui gère le scroll avec 'overflowY: auto' */}
       <div style={{ flex: '1', height: '100vh', overflowY: 'auto', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column' }}>
-        
-        {/* 3. Le 'margin: auto' remplace le 'alignItems: center' pour centrer sans bloquer le scroll ! */}
+
         <div style={{ maxWidth: '450px', width: '100%', margin: 'auto', padding: '40px' }}>
           
           <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'flex-start' }}>
@@ -74,6 +70,7 @@ return (
                   style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', color: '#1e293b', backgroundColor: '#f8fafc', outline: 'none', cursor: 'pointer' }}>
                   <option value="docteur">Praticien / Docteur</option>
                   <option value="admin">Administrateur</option>
+                  <option value="patient">Patient</option>
                 </select>
               </div>
 
@@ -135,7 +132,6 @@ return (
         </div>
       </div>
 
-      {/* PARTIE DROITE : Fixe et non scrollable */}
       <div style={{ flex: '1', height: '100vh', background: `linear-gradient(135deg, ${greenDark} 0%, ${greenMain} 100%)`, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', color: 'white', padding: '60px', textAlign: 'center' }}>
         <i className="fa-solid fa-laptop-medical" style={{ fontSize: '100px', marginBottom: '40px', color: 'rgba(255,255,255,0.9)' }}></i>
         <h2 style={{ fontSize: '36px', fontWeight: 'bold', marginBottom: '24px', letterSpacing: '-0.5px' }}>La traçabilité implantaire digitalisée</h2>

@@ -1,13 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import Header from '../components/Header'; // On utilise ton Header tel quel
+import Header from '../components/Header'; 
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0 });
   const [chargement, setChargement] = useState(true);
   
-  // Logique de déconnexion UNIQUE à l'accueil
   const [menuOuvert, setMenuOuvert] = useState(false);
 
   const userStr = localStorage.getItem('user');
@@ -41,16 +40,14 @@ export default function Dashboard() {
   return (
     <div style={{ animation: 'fadeIn 0.3s', position: 'relative' }}>
       
-      {/* 1. On affiche TON Header sans rien changer dedans */}
       <Header title="Accueil" />
 
-      {/* 2. On place une zone invisible par-dessus la photo de profil pour détecter le clic */}
       <div 
         onClick={() => setMenuOuvert(!menuOuvert)}
         style={{
           position: 'absolute',
-          top: '20px', // Ajuste selon la hauteur de ton header
-          right: '60px', // Ajuste pour tomber pile sur la bulle verte
+          top: '20px',
+          right: '60px',
           width: '45px',
           height: '45px',
           cursor: 'pointer',
@@ -59,29 +56,56 @@ export default function Dashboard() {
         }}
       />
 
-      {/* 3. Le Menu de déconnexion (Apparaît sous la bulle) */}
       {menuOuvert && (
-        <div className="dropdown-menu" style={{ 
+        <div style={{ 
           position: 'absolute', 
-          top: '75px', 
+          top: '80px', 
           right: '50px', 
           zIndex: 1000,
-          display: 'block' 
+          backgroundColor: '#ffffff', 
+          borderRadius: '12px', 
+          boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
+          border: '1px solid #e2e8f0', 
+          minWidth: '240px',
+          overflow: 'hidden'
         }}>
-          <div className="dropdown-header">
-            <div style={{ fontWeight: 'bold' }}>{currentUser?.username}</div>
-            <div style={{ fontSize: '12px', color: '#64748b' }}>{role}</div>
+          
+          <div style={{ padding: '16px 20px', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+            <div style={{ fontWeight: '700', color: '#0f172a', fontSize: '16px' }}>
+              {currentUser?.username || 'Utilisateur'}
+            </div>
+            <div style={{ fontSize: '13px', color: '#64748b', marginTop: '4px', fontWeight: '500' }}>
+              {role}
+            </div>
           </div>
-          <div className="dropdown-item" style={{ cursor: 'pointer' }}>
-            <i className="fa-solid fa-user" style={{ marginRight: '10px' }}></i> Profil
-          </div>
-          <div className="dropdown-item danger" onClick={handleLogout} style={{ cursor: 'pointer' }}>
-            <i className="fa-solid fa-arrow-right-from-bracket" style={{ marginRight: '10px' }}></i> Déconnexion
+
+          <div style={{ padding: '8px 0' }}>
+            
+            <div 
+              style={{ padding: '12px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#475569', transition: 'all 0.2s' }}
+              onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#f1f5f9'; e.currentTarget.style.color = '#0f172a'; }}
+              onMouseOut={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = '#475569'; }}
+            >
+              <i className="fa-solid fa-user" style={{ width: '24px', fontSize: '16px', color: '#94a3b8' }}></i>
+              <span style={{ fontWeight: '600', fontSize: '14px' }}>Mon Profil</span>
+            </div>
+
+            <div style={{ height: '1px', backgroundColor: '#f1f5f9', margin: '4px 0' }}></div>
+
+            <div 
+              onClick={handleLogout} 
+              style={{ padding: '12px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#ef4444', transition: 'all 0.2s' }}
+              onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#fef2f2'}
+              onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+            >
+              <i className="fa-solid fa-arrow-right-from-bracket" style={{ width: '24px', fontSize: '16px' }}></i>
+              <span style={{ fontWeight: '600', fontSize: '14px' }}>Déconnexion</span>
+            </div>
+
           </div>
         </div>
       )}
 
-      {/* KPI : Tes 2 colonnes */}
       <div className="kpi-container" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginTop: '20px' }}>
         <div className="kpi-card kpi-blue">
           <div className="icon-box"><i className="fa-solid fa-user-group"></i></div>

@@ -26,7 +26,7 @@ export default function AddPatient() {
     e.preventDefault(); // Empêche la page de se recharger
 
     try {
-      // 🌟 NOUVEAU : On récupère l'ID du docteur connecté 🌟
+      //On récupère l'ID du docteur connecté
       const userStr = localStorage.getItem('user');
       const currentUser = userStr ? JSON.parse(userStr) : null;
       const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
@@ -35,7 +35,7 @@ export default function AddPatient() {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
-          'f-sysdoctor': doctorId // 🌟 NOUVEAU : On envoie le badge à la base de données 🌟
+          'f-sysdoctor': doctorId // On envoie le badge à la base de données 
         },
         body: JSON.stringify(formData) // On transforme nos données en texte JSON
       });
