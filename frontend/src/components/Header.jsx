@@ -14,9 +14,12 @@ export default function Header({ title }) {
     }
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
+const handleLogout = () => {
     localStorage.removeItem('user');
+    localStorage.removeItem('token');
+    
+    localStorage.clear(); 
+    
     window.location.href = '/login'; 
   };
 

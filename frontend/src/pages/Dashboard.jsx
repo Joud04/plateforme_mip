@@ -14,9 +14,13 @@ export default function Dashboard() {
   const role = currentUser?.f_sysdoctor ? 'Praticien' : 'Administrateur';
 
   const handleLogout = () => {
-    localStorage.removeItem('user');
-    window.location.href = '/login';
-  };
+      localStorage.removeItem('user');
+      localStorage.removeItem('token');
+      
+      localStorage.clear(); 
+      
+      window.location.href = '/login'; 
+    };
 
   useEffect(() => {
     const fetchData = async () => {
