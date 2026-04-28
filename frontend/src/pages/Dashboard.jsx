@@ -25,10 +25,15 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchData = async () => {
       try {
+        const token = localStorage.getItem('token');
         const doctorId = currentUser?.f_sysdoctor || '';
         const [resP, resS] = await Promise.all([
-          fetch('http://localhost:5000/api/patients', { headers: { 'f-sysdoctor': doctorId } }),
-          fetch('http://localhost:5000/api/biomateriaux')
+          fetch('http://localhost:5000/api/patients', { 
+              headers: { 'f-sysdoctor': doctorId, 'Authorization': `Bearer ${token}` } // 🌟 AJOUT DU TOKEN
+          }),
+          fetch('http://localhost:5000/api/biomateriaux', {
+              headers: { 'Authorization': `Bearer ${token}` } // 🌟 AJOUT DU TOKEN
+          })
         ]);
         const pData = resP.ok ? await resP.json() : [];
         const sData = resS.ok ? await resS.json() : [];
@@ -86,6 +91,7 @@ export default function Dashboard() {
           <div style={{ padding: '8px 0' }}>
             
             <div 
+              onClick={() => navigate('/profil')}
               style={{ padding: '12px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#475569', transition: 'all 0.2s' }}
               onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#f1f5f9'; e.currentTarget.style.color = '#0f172a'; }}
               onMouseOut={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = '#475569'; }}

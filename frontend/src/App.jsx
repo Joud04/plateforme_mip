@@ -11,6 +11,9 @@ import ScannerImplant from './pages/ScannerImplant';
 import Tracabilite from './pages/Tracabilite';
 import AjouterDocuments from './pages/AjouterDoc';
 import PatientPortal from './pages/PatientPortal';
+import Profile from './pages/Profile';
+import Settings from './pages/Settings';
+import PatientDetail from './pages/PatientDetail';
 
 import Register from './pages/Register';
 import Login from './pages/Login';
@@ -37,6 +40,10 @@ function App() {
   const userStr = localStorage.getItem('user');
   const currentUser = userStr ? JSON.parse(userStr) : null;
   const isPatient = currentUser && currentUser.f_syspatient; // On détecte si c'est un patient
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('app-theme') || 'light';
+    document.body.className = savedTheme + "-theme";
+  }, []);
 
   // Route spécifique pour un patient
   if (isPatient) {
@@ -45,6 +52,8 @@ function App() {
         <Routes>
           {/* Le patient n'a accès qu'à son portail. S'il tente une autre URL, il revient à la racine */}
           <Route path="/" element={<PatientPortal />} />
+          <Route path="/profil" element={<Profile />} />
+          <Route path="/parametres" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </Router>
@@ -66,7 +75,9 @@ function App() {
             <Route path="/scanner-implant" element={<ScannerImplant />} />
             <Route path="/tracabilite" element={<Tracabilite />} />
             <Route path="/ajouter-documents" element={<AjouterDocuments />} />
-            
+            <Route path="/profil" element={<Profile />} />
+            <Route path="/parametres" element={<Settings />} />
+            <Route path="/patients/:id" element={<PatientDetail />} />
             <Route path="/login" element={<Navigate to="/" />} />
             <Route path="/register" element={<Navigate to="/" />} />
             <Route path="*" element={<Navigate to="/" />} />

@@ -16,11 +16,13 @@ export default function PatientList() {
         const currentUser = userStr ? JSON.parse(userStr) : null;
         const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
 
+        // 1. On récupère la clé (token) sauvegardée lors de la connexion
+        const token = localStorage.getItem('token'); 
+
+        // 2. On l'envoie au vigile
         const reponse = await fetch('http://localhost:5000/api/patients', {
-          method: 'GET',
           headers: {
-            'Content-Type': 'application/json',
-            'f-sysdoctor': doctorId
+            'Authorization': `Bearer ${token}` // ✅ SÉCURISÉ : Le serveur va le décrypter
           }
         });
 
@@ -39,6 +41,20 @@ export default function PatientList() {
 
     fetchPatients();
   }, []);
+
+  const handleDelete = async (id, name) => {
+        if (window.confirm(`Êtes-vous sûr de vouloir supprimer le dossier de ${name} ?`)) {
+            const token = localStorage.getItem('token'); // 🌟 AJOUT
+            const res = await fetch(`http://localhost:5000/api/patients/${id}`, { 
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` } // 🌟 AJOUT DU TOKEN
+            });
+            if (res.ok) {
+                setPatients(patients.filter(p => p.id !== id));
+                alert("Dossier supprimé.");
+            }
+        }
+    };
 
   // Filtrage 
   const patientsFiltres = patients.filter(patient => {
@@ -97,21 +113,42 @@ export default function PatientList() {
                             <tr key={patient.id}>
                                 <td style={{ fontWeight: 'bold', color: '#64748b' }}>#{patient.id}</td>
                                 
-                                <td style={{ fontWeight: '500' }}>
+                                {/* 🌟 NOM CLIQUABLE POUR OUVRIR LE DOSSIER */}
+                                <td 
+                                    onClick={() => navigate(`/patients/${patient.id}`)}
+                                    style={{ fontWeight: '600', color: '#10b981', cursor: 'pointer' }}
+                                    title="Ouvrir le dossier détaillé"
+                                >
                                     {patient.last_name || patient.nom} {patient.first_name || patient.prenom}
                                 </td>
-                                
-                                <td>{patient.date_of_birth || patient.date_naissance || 'N/A'}</td>
+                              
                                 <td>{patient.email || 'N/A'}</td>
                                 
                                 <td>
-                                    <button className="action-btn" title="Voir le dossier">
+                                    {/* 🌟 BOUTON VOIR */}
+                                    <button 
+                                        className="action-btn" 
+                                        title="Voir le dossier"
+                                        onClick={() => navigate(`/patients/${patient.id}`)}
+                                    >
                                         <i className="fa-solid fa-folder-open"></i>
                                     </button>
-                                    <button className="action-btn" title="Éditer">
+
+                                    {/* 🌟 BOUTON ÉDITER */}
+                                    <button 
+                                        className="action-btn" 
+                                        title="Éditer"
+                                        onClick={() => navigate(`/patients/${patient.id}?edit=true`)}
+                                    >
                                         <i className="fa-solid fa-pen"></i>
                                     </button>
-                                    <button className="action-btn delete" title="Supprimer">
+
+                                    {/* 🌟 BOUTON SUPPRIMER */}
+                                    <button 
+                                        className="action-btn delete" 
+                                        title="Supprimer"
+                                        onClick={() => handleDelete(patient.id, `${patient.first_name || patient.prenom} ${patient.last_name || patient.nom}`)}
+                                    >
                                         <i className="fa-solid fa-trash"></i>
                                     </button>
                                 </td>

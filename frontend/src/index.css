@@ -316,3 +316,61 @@ header h1 { font-size: 1.8rem; font-weight: 700; }
 .action-btn.delete:hover {
     color: #ef4444; 
 }
+
+/* MODE SOMBRE */
+body.dark-theme {
+    --bg-color: #0f172a;       
+    --text-dark: #f8fafc;      
+    --text-gray: #94a3b8;     
+    --primary-light: #1e293b; 
+}
+
+body.dark-theme .sidebar,
+body.dark-theme .form-container,
+body.dark-theme .kpi-card,
+body.dark-theme .action-card,
+body.dark-theme .table-container,
+body.dark-theme .search-box {
+    background-color: #1e293b;
+    border-color: #334155;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+}
+
+body.dark-theme header,
+body.dark-theme .header-container,
+body.dark-theme .dropdown-menu {
+    background-color: #0f172a;
+    border-color: #334155;
+}
+
+body.dark-theme .dropdown-header {
+    background-color: #1e293b;
+    border-bottom: 1px solid #334155;
+}
+
+body.dark-theme .dropdown-item:hover {
+    background-color: #334155;
+}
+
+body.dark-theme .modern-table th {
+    background-color: #0f172a;
+    color: #cbd5e1;
+    border-bottom: 2px solid #334155;
+}
+
+body.dark-theme .modern-table td {
+    border-bottom: 1px solid #334155;
+    color: #f8fafc;
+}
+
+body.dark-theme .modern-table tr:hover {
+    background-color: #334155;
+}
+
+/* Les inputs de formulaires */
+body.dark-theme .form-input,
+body.dark-theme .search-box input {
+    background-color: #0f172a;
+    color: #f8fafc;
+    border-color: #334155;
+}

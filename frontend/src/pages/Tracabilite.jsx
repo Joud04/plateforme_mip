@@ -13,11 +13,13 @@ export default function Tracabilite() {
         const currentUser = userStr ? JSON.parse(userStr) : null;
         const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
 
+        const token = localStorage.getItem('token'); // 🌟 AJOUT
         const reponse = await fetch('http://localhost:5000/api/tracabilite', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            'f-sysdoctor': doctorId
+            'f-sysdoctor': doctorId,
+            'Authorization': `Bearer ${token}` // 🌟 AJOUT DU TOKEN
           }
         });
 

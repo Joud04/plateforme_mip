@@ -8,7 +8,10 @@ export default function Biomateriaux() {
   useEffect(() => {
     const fetchMateriaux = async () => {
       try {
-        const reponse = await fetch('http://localhost:5000/api/biomateriaux');
+        const token = localStorage.getItem('token'); // 🌟 AJOUT
+        const reponse = await fetch('http://localhost:5000/api/biomateriaux', {
+            headers: { 'Authorization': `Bearer ${token}` } // 🌟 AJOUT DU TOKEN
+        });
         if (reponse.ok) {
           const data = await reponse.json();
           setMateriaux(data);

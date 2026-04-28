@@ -102,17 +102,7 @@ const handleLogout = () => {
                 <i className="fa-solid fa-sliders" style={{ width: '20px', marginRight: '8px' }}></i> 
                 Préférences générales
               </div>
-              
-              <div 
-                style={{ padding: '12px 15px', cursor: 'pointer', fontSize: '14px', color: '#475569', display: 'flex', alignItems: 'center', transition: 'background-color 0.2s' }}
-                onClick={() => { navigate('/utilisateurs'); setSettingsOpen(false); }}
-                onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#f1f5f9'}
-                onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-              >
-                <i className="fa-solid fa-users-gear" style={{ width: '20px', marginRight: '8px' }}></i> 
-                Gestion des utilisateurs
-              </div>
-
+            
             </div>
           )}
         </div>

@@ -12,11 +12,13 @@ export default function PatientPortal() {
         const currentUser = userStr ? JSON.parse(userStr) : null;
         const patientId = (currentUser && currentUser.f_syspatient) ? currentUser.f_syspatient : '';
 
+        const token = localStorage.getItem('token'); // 🌟 AJOUT
         const reponse = await fetch('http://localhost:5000/api/tracabilite', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            'f-syspatient': patientId // On s'identifie en tant que patient
+            'f-syspatient': patientId,
+            'Authorization': `Bearer ${token}` // 🌟 AJOUT DU TOKEN
           }
         });
 

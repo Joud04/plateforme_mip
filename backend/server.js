@@ -7,16 +7,20 @@ import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import nodemailer from 'nodemailer';
 
 dotenv.config(); 
 
 const app = express();
 const PORT = 5000;
 
+// La clé secrète partagée (Très important de toujours utiliser la même)
+const SECRET_KEY = process.env.JWT_SECRET || 'MIP_SECRET_KEY';
+
 app.use(cors());
 app.use(express.json());
 
-//Configuration de la connexion à la base de données
+// Configuration de la connexion à la base de données
 const pool = mysql.createPool({
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
@@ -27,32 +31,45 @@ const pool = mysql.createPool({
     queueLimit: 0
 });
 
+// ==========================================
+// 🛡️ MIDDLEWARE DE SÉCURITÉ (LE VIGILE)
+// ==========================================
+const authenticateToken = (req, res, next) => {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+
+    if (!token) return res.status(401).json({ message: "Accès refusé. Aucun jeton de sécurité." });
+
+    jwt.verify(token, SECRET_KEY, (err, decodedUser) => {
+        if (err) return res.status(403).json({ message: "Jeton invalide ou expiré." });
+        
+        req.user = decodedUser; 
+        next(); 
+    });
+};
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Autoriser le navigateur à lire les fichiers du dossier uploads
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
-// Configuration de Multer pour nommer et ranger les fichiers
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         cb(null, 'uploads/'); 
     },
     filename: (req, file, cb) => {
-        // On donne un nom unique basé sur la date pour éviter d'écraser des fichiers
         cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + path.extname(file.originalname));
     }
 });
 const upload = multer({ storage: storage });
 
 // Route pour uploader un document de traçabilité
-app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
+app.post('/api/upload-document', authenticateToken, upload.single('fichier'), async (req, res) => {
     try {
         const { id_patient, type_document } = req.body; 
         
-        // On récupère le docteur qui a envoyé le fichier
-        const sysdoctor = req.headers['f-sysdoctor'];
-        const docId = (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') ? sysdoctor : 1; // 1 par défaut si Admin
+        // 🔒 SÉCURISÉ : On récupère l'identité depuis le vigile, pas depuis le header
+        const docId = req.user.f_sysdoctor || 1; 
         
         if (!req.file) {
             return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
@@ -60,7 +77,6 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
 
         const fileUrl = `/uploads/${req.file.filename}`;
 
-        // On essaie de mettre à jour le dernier implant du patient
         const sqlUpdate = `
             UPDATE patient_allx_implant 
             SET attached_doc_url = ?, attached_doc_datetime = NOW() 
@@ -69,20 +85,15 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
         `;
         const [result] = await pool.query(sqlUpdate, [fileUrl, id_patient]);
 
-//On crée la ligne
         if (result.affectedRows === 0) {
-            
-            //On cherche un vrai ID d'implant qui existe dans le catalogue
             const [implantExiste] = await pool.query("SELECT id FROM implants LIMIT 1");
             
-            // Sécurité : Si le catalogue d'implants est vide on bloque 
             if (implantExiste.length === 0) {
-                return res.status(400).json({ message: "Impossible d'ajouter le document : votre catalogue d'implants est totalement vide en base de données." });
+                return res.status(400).json({ message: "Impossible d'ajouter le document : catalogue d'implants vide." });
             }
             
-            const vraiImplantId = implantExiste[0].id; // On récupère l'ID qui existe vraiment
+            const vraiImplantId = implantExiste[0].id; 
 
-            // On insère avec ce vrai ID (vraiImplantId)
             const sqlInsert = `
                 INSERT INTO patient_allx_implant (
                     f_syspatient, f_sysdoctor, f_sysimplant, tooth_palmer_number, attached_doc_url, attached_doc_datetime, 
@@ -102,61 +113,62 @@ app.post('/api/upload-document', upload.single('fichier'), async (req, res) => {
     }
 });
 
-//Route d'accueil
 app.get('/', (req, res) => {
     res.send("Serveur Backend opérationnel");
 });
 
-// Le test de connexion MySQL 
 app.get('/api/test-db', async (req, res) => {
     try {
-        // Test de calcul SQL pour voir si ça marche
         const [rows] = await pool.query('SELECT 1 + 1 AS solution');
-        res.json({ 
-            message: "Connexion à MySQL réussie", 
-            resultat: rows[0].solution 
-        });
+        res.json({ message: "Connexion à MySQL réussie", resultat: rows[0].solution });
     } catch (error) {
-        console.error("Erreur de connexion à la BDD :", error);
-        res.status(500).json({ erreur: "Impossible de se connecter à MySQL. Vérifie ton fichier .env !" });
+        console.error("Erreur BDD :", error);
+        res.status(500).json({ erreur: "Impossible de se connecter à MySQL." });
     }
 });
 
-// Récupérer la liste de tous les patients
-app.get('/api/patients', async (req, res) => {
+// --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ) ---
+// --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ POUR DOCTEUR ET ADMIN) ---
+app.get('/api/patients', authenticateToken, async (req, res) => {
     try {
-        // On regarde si un numéro de docteur est envoyé par React
-        const sysdoctor = req.headers['f-sysdoctor'];
-        let sql = 'SELECT * FROM patients';
-        let params = [];
+        const doctorId = req.user.f_sysdoctor;
+        const patientId = req.user.f_syspatient;
 
-        // Si f-sysdoctor existe et n'est pas vide (donc ce n'est PAS un admin)
-        if (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') {
-            sql = `
-                SELECT p.* FROM patients p
-                JOIN patient_allx_doctor pad ON p.id = pad.f_syspatient
-                WHERE pad.f_sysdoctor = ?
-            `;
-            params.push(sysdoctor);
+        // CAS 1 : C'est un DOCTEUR
+        if (doctorId) {
+            const [patients] = await pool.query(
+                `SELECT p.* FROM patients p 
+                 JOIN patient_allx_doctor pad ON p.id = pad.f_syspatient 
+                 WHERE pad.f_sysdoctor = ?`, 
+                 [doctorId]
+            );
+            return res.json(patients);
         }
 
-        const [patients] = await pool.query(sql, params);
-        res.json(patients);
+        // CAS 2 : C'est un ADMIN (Pas de doctorId et pas de patientId)
+        if (!doctorId && !patientId) {
+            // L'admin voit TOUS les patients de la base sans filtre
+            const [allPatients] = await pool.query('SELECT * FROM patients');
+            return res.json(allPatients);
+        }
+
+        // CAS 3 : C'est un PATIENT (Il n'a pas le droit de voir la liste des autres patients)
+        res.status(403).json({ message: "Accès refusé." });
+
     } catch (error) {
-        console.error("Erreur lors de la récupération des patients :", error);
-        res.status(500).json({ erreur: "Impossible de récupérer les patients" });
+        console.error("Erreur patients list:", error);
+        res.status(500).json({ message: "Erreur serveur" });
     }
 });
 
 // Ajouter un nouveau patient
-app.post('/api/patients', async (req, res) => {
+app.post('/api/patients', authenticateToken, async (req, res) => {
     const { prenom, nom, email, civility } = req.body; 
     
-    // On récupère le badge du docteur qui crée ce patient
-    const sysdoctor = req.headers['f-sysdoctor']; 
+    // 🔒 SÉCURISÉ : On récupère l'identité depuis le vigile
+    const sysdoctor = req.user.f_sysdoctor; 
 
     try {
-        // On insère le patient avec toutes les colonnes de traçabilité obligatoires
         const requetePatient = `
             INSERT INTO patients (
                 first_name, last_name, email, civility,
@@ -168,8 +180,7 @@ app.post('/api/patients', async (req, res) => {
         const [resultat] = await pool.query(requetePatient, valeursPatient);
         const newPatientId = resultat.insertId;
 
-// Lier le patient au docteur seulement si c'est un docteur qui le crée
-        if (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') {
+        if (sysdoctor) {
             const requeteLiaison = `
                 INSERT INTO patient_allx_doctor (
                     f_syspatient, f_sysdoctor, 
@@ -187,27 +198,23 @@ app.post('/api/patients', async (req, res) => {
     }
 });
 
-
 // Route pour la création de compte (Register)
 app.post('/api/register', async (req, res) => {
     try {
         const { username, email, password, role, civility, medical_assoc_number, f_country } = req.body;
 
-        //On crypte le mot de passe avant de l'envoyer à la base
         const saltRounds = 10;
         const hashedPassword = await bcrypt.hash(password, saltRounds);
 
         if (role === 'patient') {
-            //On vérifie si le docteur a bien créé un dossier avec cet email
             const [dossiersExistants] = await pool.query('SELECT id FROM patients WHERE email = ?', [email]);
             
             if (dossiersExistants.length === 0) {
-                return res.status(400).json({ message: "Aucun dossier trouvé avec cet email. Votre praticien doit d'abord créer votre fiche." });
+                return res.status(400).json({ message: "Aucun dossier trouvé avec cet email." });
             }
             
-            const patientId = dossiersExistants[0].id; // On récupère son ID dans la table patients
+            const patientId = dossiersExistants[0].id;
 
-            //On lui crée ses accès de connexion
             const sqlInsertUser = 'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)';
             await pool.query(sqlInsertUser, [username, email, hashedPassword, patientId]);
 
@@ -230,7 +237,6 @@ app.post('/api/register', async (req, res) => {
             
             const newDoctorId = doctorResult.insertId;
 
-            //On utilise "hashedPassword" 
             const sqlInsertUser = 'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)';
             await pool.query(sqlInsertUser, [username, email, hashedPassword, newDoctorId]);
 
@@ -256,7 +262,6 @@ app.post('/api/register', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { email, password } = req.body;
 
-    // Vérification 
     if (!email || !password) {
         return res.status(400).json({ message: "Veuillez fournir un email et un mot de passe." });
     }
@@ -265,28 +270,29 @@ app.post('/api/login', async (req, res) => {
         const sql = "SELECT * FROM users WHERE email = ?";
         const [results] = await pool.query(sql, [email]);
 
-        // Si on ne trouve personne avec cet email
         if (results.length === 0) {
             return res.status(401).json({ message: "Email ou mot de passe incorrect." });
         }
 
         const user = results[0];
-
-        // On compare le mot de passe tapé avec le mot de passe crypté en BDD
         const isPasswordValid = await bcrypt.compare(password, user.password);
 
         if (!isPasswordValid) {
             return res.status(401).json({ message: "Email ou mot de passe incorrect." });
         }
 
-        // On crée le Token
+        // 🌟 CORRECTION DU JETON : On ajoute l'identité f_sysdoctor et f_syspatient
         const token = jwt.sign(
-            { id: user.id, email: user.email }, 
-            "MA_CLE_SECRETE_TRES_SECURISEE_POUR_MIP", 
+            { 
+                id: user.id, 
+                email: user.email,
+                f_sysdoctor: user.f_sysdoctor,
+                f_syspatient: user.f_syspatient 
+            }, 
+            SECRET_KEY, 
             { expiresIn: '24h' }
         );
 
-// On renvoie le succès et le token au frontend
         res.status(200).json({
             message: "Connexion réussie",
             token: token,
@@ -294,8 +300,8 @@ app.post('/api/login', async (req, res) => {
                 id: user.id,
                 username: user.username,
                 email: user.email,
-                f_sysdoctor: user.f_sysdoctor, //Renvoyer si c'est un docteur
-                f_syspatient: user.f_syspatient //Renvoyer si c'est un patient
+                f_sysdoctor: user.f_sysdoctor, 
+                f_syspatient: user.f_syspatient 
             }
         });
 
@@ -305,8 +311,8 @@ app.post('/api/login', async (req, res) => {
     }
 });
 
-// Route pour récupérer les biomatériaux (Catalogue + Stock)
-app.get('/api/biomateriaux', async (req, res) => {
+// Route pour récupérer les biomatériaux
+app.get('/api/biomateriaux', authenticateToken, async (req, res) => {
     try {
         const sql = `
             SELECT 
@@ -332,10 +338,11 @@ app.get('/api/biomateriaux', async (req, res) => {
 });
 
 // Route pour le registre de traçabilité
-app.get('/api/tracabilite', async (req, res) => {
+app.get('/api/tracabilite', authenticateToken, async (req, res) => {
     try {
-        const sysdoctor = req.headers['f-sysdoctor'];
-        const syspatient = req.headers['f-syspatient']; 
+        // 🔒 SÉCURISÉ : On lit l'identité depuis le vigile !
+        const sysdoctor = req.user.f_sysdoctor;
+        const syspatient = req.user.f_syspatient; 
         
         let sql = `
             SELECT p.first_name, p.last_name, pi.date_treatment, pi.tooth_palmer_number, 
@@ -346,13 +353,10 @@ app.get('/api/tracabilite', async (req, res) => {
         `;
         let params = [];
 
-        //Si c'est un patient, il ne voit QUE LUI
-        if (syspatient && syspatient !== 'null' && syspatient.trim() !== '') {
+        if (syspatient) {
             sql += ` WHERE pi.f_syspatient = ?`;
             params.push(syspatient);
-        }
-        // Sinon, si c'est un docteur, il voit ses patients
-        else if (sysdoctor && sysdoctor !== 'null' && sysdoctor.trim() !== '') {
+        } else if (sysdoctor) {
             sql += ` WHERE pi.f_sysdoctor = ?`;
             params.push(sysdoctor);
         }
@@ -362,8 +366,183 @@ app.get('/api/tracabilite', async (req, res) => {
         const [registre] = await pool.query(sql, params);
         res.status(200).json(registre);
     } catch (error) {
-        console.error("Erreur lors de la récupération de la traçabilité :", error);
+        console.error("Erreur traçabilité :", error);
         res.status(500).json({ erreur: "Impossible de récupérer le registre de traçabilité." });
+    }
+});
+
+// --- RÉCUPÉRER LE PROFIL ---
+app.get('/api/user/profile', authenticateToken, async (req, res) => {
+    try {
+        // 🔒 SÉCURISÉ : Identité lue depuis le token, plus besoin de 'user-info'
+        const { id, f_sysdoctor, f_syspatient } = req.user;
+        
+        let profileData = {};
+        
+        if (f_sysdoctor) {
+            const [data] = await pool.query('SELECT * FROM doctors WHERE id = ?', [f_sysdoctor]);
+            const [userData] = await pool.query('SELECT username, email FROM users WHERE id = ?', [id]);
+            profileData = { ...data[0], username: userData[0].username, email: userData[0].email, type: 'docteur' };
+        } else if (f_syspatient) {
+            const [data] = await pool.query('SELECT * FROM patients WHERE id = ?', [f_syspatient]);
+            const [userData] = await pool.query('SELECT username, email FROM users WHERE id = ?', [id]);
+            profileData = { ...data[0], username: userData[0].username, email: userData[0].email, type: 'patient' };
+        }
+
+        res.json(profileData);
+    } catch (error) {
+        res.status(500).json({ message: "Erreur lors de la récupération du profil" });
+    }
+});
+
+// --- METTRE À JOUR LE PROFIL ---
+app.put('/api/user/profile', authenticateToken, async (req, res) => {
+    try {
+        // 🔒 SÉCURISÉ : Identité lue depuis le token
+        const { id, f_sysdoctor, f_syspatient } = req.user;
+        const updates = req.body;
+
+        await pool.query('UPDATE users SET username = ?, email = ? WHERE id = ?', [updates.username, updates.email, id]);
+
+        if (updates.password && updates.password.trim() !== '') {
+            const saltRounds = 10;
+            const hashedPassword = await bcrypt.hash(updates.password, saltRounds);
+            await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, id]);
+        }
+
+        if (f_sysdoctor) {
+            await pool.query(
+                'UPDATE doctors SET civility = ?, medical_assoc_number = ? WHERE id = ?', 
+                [updates.civility, updates.medical_assoc_number, f_sysdoctor] 
+            );
+        } else if (f_syspatient) {
+            await pool.query(
+                'UPDATE patients SET first_name = ?, last_name = ?, phone = ? WHERE id = ?', 
+                [updates.first_name, updates.last_name, updates.phone || '', f_syspatient]
+            );
+        }
+
+        res.json({ message: "Profil mis à jour avec succès !" });
+    } catch (error) {
+        console.error("Erreur de mise à jour profil :", error);
+        res.status(500).json({ message: "Erreur lors de la mise à jour" });
+    }
+});
+
+// --- 1. RÉCUPÉRER UN PATIENT DÉTAILLÉ ---
+app.get('/api/patients/:id', authenticateToken, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const sysdoctor = req.user.f_sysdoctor;
+
+        let patient;
+        
+        if (sysdoctor) {
+            // Un docteur doit être lié au patient
+            const [rows] = await pool.query(`
+                SELECT p.* FROM patients p
+                JOIN patient_allx_doctor pad ON p.id = pad.f_syspatient
+                WHERE p.id = ? AND pad.f_sysdoctor = ?
+            `, [id, sysdoctor]);
+            patient = rows;
+        } else {
+            // Un Admin (ou autre) voit le patient sans condition de lien
+            const [rows] = await pool.query('SELECT * FROM patients WHERE id = ?', [id]);
+            patient = rows;
+        }
+        
+        if (patient.length === 0) return res.status(404).json({ message: "Patient non trouvé" });
+
+        const [implants] = await pool.query(
+            'SELECT * FROM patient_allx_implant WHERE f_syspatient = ? ORDER BY date_treatment DESC', 
+            [id]
+        );
+
+        res.json({ ...patient[0], implants });
+    } catch (error) {
+        res.status(500).json({ message: "Erreur serveur" });
+    }
+});
+
+// MODIFIER UN PATIENT 
+app.put('/api/patients/:id', authenticateToken, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const data = req.body;
+        const sql = `UPDATE patients SET 
+            first_name = ?, last_name = ?, email = ?, phone = ?, 
+            address = ?, city = ?, zip_code = ?, gender = ?, date_birth = ? 
+            WHERE id = ?`;
+        
+        await pool.query(sql, [
+            data.first_name, data.last_name, data.email, data.phone,
+            data.address, data.city, data.zip_code, data.gender, data.date_birth, id
+        ]);
+        res.json({ message: "Patient mis à jour" });
+    } catch (error) {
+        res.status(500).json({ message: "Erreur lors de la modification" });
+    }
+});
+
+// SUPPRIMER UN PATIENT 
+app.delete('/api/patients/:id', authenticateToken, async (req, res) => {
+    try {
+        const { id } = req.params;
+        await pool.query('DELETE FROM patient_allx_implant WHERE f_syspatient = ?', [id]);
+        await pool.query('DELETE FROM patients WHERE id = ?', [id]);
+        res.json({ message: "Patient supprimé avec succès" });
+    } catch (error) {
+        res.status(500).json({ message: "Erreur lors de la suppression" });
+    }
+});
+
+// ==========================================
+// 📧 MOT DE PASSE OUBLIÉ
+// ==========================================
+app.post('/api/forgot-password', async (req, res) => {
+    const { email } = req.body;
+    try {
+        const [users] = await pool.query('SELECT id FROM users WHERE email = ?', [email]);
+        if (users.length === 0) return res.status(404).json({ message: "Aucun compte lié à cet email." });
+
+        const resetToken = jwt.sign({ id: users[0].id }, SECRET_KEY, { expiresIn: '15m' });
+
+        const transporter = nodemailer.createTransport({
+            service: 'gmail',
+            auth: {
+                user: 'ton.email.mip@gmail.com', 
+                pass: 'ton_mot_de_passe_d_application' 
+            }
+        });
+
+        const resetLink = `http://localhost:5173/reset-password?token=${resetToken}`;
+
+        await transporter.sendMail({
+            from: '"My Implant Passport" <no-reply@mip.com>',
+            to: email,
+            subject: 'Réinitialisation de votre mot de passe',
+            html: `<p>Bonjour,</p><p>Cliquez sur le lien ci-dessous pour réinitialiser votre mot de passe (valable 15 minutes) :</p>
+                   <a href="${resetLink}">Réinitialiser mon mot de passe</a>`
+        });
+
+        res.json({ message: "Email de réinitialisation envoyé !" });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: "Erreur lors de l'envoi de l'email." });
+    }
+});
+
+// 🔓 PAS DE VIGILE ICI ! L'utilisateur n'est pas connecté quand il clique sur son email.
+app.post('/api/reset-password', async (req, res) => {
+    const { token, newPassword } = req.body;
+    try {
+        const decoded = jwt.verify(token, SECRET_KEY);
+        const hashedPassword = await bcrypt.hash(newPassword, 10);
+        
+        await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, decoded.id]);
+        res.json({ message: "Mot de passe modifié avec succès !" });
+    } catch (error) {
+        res.status(400).json({ message: "Lien invalide ou expiré." });
     }
 });
 

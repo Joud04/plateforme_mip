@@ -35,6 +35,7 @@ export default function Login({ onLogin }) {
         localStorage.setItem('user', JSON.stringify(data.user));
         
         // Débloque l'application et navigue vers l'accueil
+        window.location.href = '/';
         onLogin();
         navigate('/'); 
       } else {
