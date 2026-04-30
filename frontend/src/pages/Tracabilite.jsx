@@ -1,160 +1,216 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, Badge, Input, useToast } from '../components/primitives';
 
-export default function Tracabilite() {
+export default function Tracabilite({ onOpenCmdK }) {
+  const navigate = useNavigate();
+  const { push } = useToast();
   const [registre, setRegistre] = useState([]);
   const [chargement, setChargement] = useState(true);
-  const [recherche, setRecherche] = useState('');
+  const [q, setQ] = useState('');
 
   useEffect(() => {
-    const fetchTracabilite = async () => {
+    const fetch_ = async () => {
       try {
-        setChargement(true);
-        const userStr = localStorage.getItem('user');
-        const currentUser = userStr ? JSON.parse(userStr) : null;
-        const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
-
-        const token = localStorage.getItem('token'); // 🌟 AJOUT
+        const token = localStorage.getItem('token');
         const reponse = await fetch('http://localhost:5000/api/tracabilite', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            'f-sysdoctor': doctorId,
-            'Authorization': `Bearer ${token}` // 🌟 AJOUT DU TOKEN
-          }
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         });
-
         if (reponse.ok) {
           const data = await reponse.json();
           setRegistre(data);
-        } else {
-          console.error("Impossible de charger le registre");
         }
       } catch (erreur) {
-        console.error("Erreur réseau :", erreur);
+        console.error('Erreur réseau :', erreur);
       } finally {
         setChargement(false);
       }
     };
-
-    fetchTracabilite();
+    fetch_();
   }, []);
 
-  const formatDate = (dateString) => {
-    if (!dateString) return "-";
-    const date = new Date(dateString);
-    return date.toLocaleDateString('fr-FR');
-  };
+  const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
-  //Filtrage par Patient ou par Lot
-  const registreFiltre = registre.filter(item => {
-    const nomComplet = `${item.first_name || ''} ${item.last_name || ''}`.toLowerCase();
-    const lot = (item.batch_number || '').toLowerCase();
-    const motCle = recherche.toLowerCase();
-    return nomComplet.includes(motCle) || lot.includes(motCle);
+  const filtered = registre.filter((item) => {
+    if (!q) return true;
+    const haystack = `${item.first_name || ''} ${item.last_name || ''} ${item.batch_number || ''}`.toLowerCase();
+    return haystack.includes(q.toLowerCase());
   });
 
+  const exporterPDF = () => {
+    if (filtered.length === 0) {
+      push("Aucune entrée à exporter.", { tone: 'warn' });
+      return;
+    }
+
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    const userStr = localStorage.getItem('user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    const dateExport = new Date().toLocaleString('fr-FR');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text("Registre de traçabilité — My Implant Passport", 14, 16);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(`Praticien : ${user?.username || '—'}`, 14, 23);
+    doc.text(`Édité le : ${dateExport}`, 14, 28);
+    doc.text(`Nombre d'entrées : ${filtered.length}`, 14, 33);
+
+    autoTable(doc, {
+      startY: 40,
+      head: [['Date pose', 'Patient', 'Dent', 'Lot', 'Péremption', 'Statut', 'Document']],
+      body: filtered.map((item) => [
+        formatDate(item.date_treatment),
+        `${item.first_name || ''} ${item.last_name || ''}`.trim() || '—',
+        item.tooth_palmer_number || '—',
+        item.batch_number || '—',
+        formatDate(item.expiry_date),
+        item.b_failureswitch === 1 ? 'Échec' : 'Succès',
+        item.attached_doc_url ? 'Oui' : 'Non',
+      ]),
+      styles: { fontSize: 9, cellPadding: 2.5 },
+      headStyles: { fillColor: [40, 80, 70], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 247, 246] },
+    });
+
+    const totalPages = doc.internal.getNumberOfPages();
+    for (let i = 1; i <= totalPages; i++) {
+      doc.setPage(i);
+      doc.setFontSize(8);
+      doc.setTextColor(120);
+      doc.text(
+        `Page ${i} / ${totalPages} · Document confidentiel — usage médical réglementé`,
+        14,
+        doc.internal.pageSize.getHeight() - 8
+      );
+    }
+
+    const filename = `tracabilite-${new Date().toISOString().slice(0, 10)}.pdf`;
+    doc.save(filename);
+    push("Export PDF généré.", { tone: 'success' });
+  };
+
   return (
-    <div style={{ padding: '30px', animation: 'fadeIn 0.3s', backgroundColor: '#f8fafc', minHeight: '100vh' }}>
-      
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' }}>
-        <h2 style={{ color: '#1e293b', margin: 0, fontSize: '28px', display: 'flex', alignItems: 'center' }}>
-          <i className="fa-solid fa-shield-halved" style={{ marginRight: '15px', color: '#10b981' }}></i>
-          Registre de Traçabilité
-        </h2>
-        
-        <div style={{ display: 'flex', gap: '15px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', backgroundColor: 'white', padding: '10px 15px', borderRadius: '8px', border: '1px solid #e2e8f0', width: '300px', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-            <i className="fa-solid fa-magnifying-glass" style={{ color: '#94a3b8', marginRight: '10px' }}></i>
-            <input
-                type="text"
-                placeholder="Chercher un patient ou un lot..."
-                value={recherche}
-                onChange={(e) => setRecherche(e.target.value)}
-                style={{ border: 'none', outline: 'none', width: '100%', fontSize: '14px', color: '#1e293b' }}
-            />
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        title="Traçabilité"
+        subtitle="Journal réglementaire des poses, réceptions et contrôles · Conforme HDS"
+        breadcrumbs={['Espace clinique', 'Traçabilité']}
+        actions={
+          <>
+            <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={exporterPDF}>Export PDF</Button>
+            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => navigate('/scanner-implant')}>Scanner code-barres</Button>
+            <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-documents')}>Enregistrer un événement</Button>
+          </>
+        }
+      />
+
+      <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
+
+        {/* Carte scanner décorative */}
+        <Card>
+          <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 28, alignItems: 'center' }}>
+            <div style={{
+              position: 'relative', aspectRatio: '4/3',
+              background: 'var(--surface-3)',
+              borderRadius: 12, overflow: 'hidden',
+              border: '1px solid var(--border)',
+            }}>
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="qr" size={56} stroke="var(--ink-4)" />
+              </div>
+              <div style={{ position: 'absolute', inset: 18, border: '1.5px dashed var(--accent)', borderRadius: 8 }}>
+                <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 1, background: 'var(--accent)', opacity: 0.6 }} />
+              </div>
+              <div style={{ position: 'absolute', top: 10, left: 10, fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', letterSpacing: '0.05em' }}>SCAN · LIVE</div>
+              <div style={{ position: 'absolute', bottom: 10, right: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 6, height: 6, borderRadius: 999, background: 'var(--accent)', animation: 'pulse 1.6s infinite' }} />
+                <span className="mono" style={{ fontSize: 10, color: 'var(--ink-3)' }}>READY</span>
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500, marginBottom: 4 }}>Saisie temps réel</div>
+              <div className="serif" style={{ fontSize: 26, fontWeight: 500, letterSpacing: '-0.02em', marginBottom: 8 }}>Scannez l'étiquette UDI</div>
+              <p style={{ color: 'var(--ink-3)', fontSize: 13.5, marginBottom: 18, lineHeight: 1.55, maxWidth: 480 }}>
+                Pointez la caméra sur le code Datamatrix de l'emballage. La référence, le lot et la date de péremption sont reconnus automatiquement et reliés au dossier patient ouvert.
+              </p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button leading={<Icon name="qr" size={13} />} onClick={() => navigate('/scanner-implant')}>Activer la caméra</Button>
+                <Button variant="secondary" leading={<Icon name="edit" size={13} />} onClick={() => navigate('/ajouter-documents')}>Saisie manuelle</Button>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Chercher un patient ou un lot…" leading={<Icon name="search" size={14} />} style={{ width: 320 }} />
+          <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>
+            <span className="mono" style={{ color: 'var(--accent)' }}>● </span>
+            {chargement ? 'Synchronisation…' : `${filtered.length} entrée${filtered.length > 1 ? 's' : ''}`}
+          </div>
+        </div>
+
+        <Card padded={false}>
+          <div style={{
+            display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 100px',
+            padding: '12px 20px',
+            fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
+            borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
+          }}>
+            <div>Date</div>
+            <div>Patient</div>
+            <div>Dent</div>
+            <div>Lot</div>
+            <div>Péremption</div>
+            <div>Statut</div>
+            <div>Document</div>
           </div>
 
-          <button style={{
-            padding: '10px 20px', backgroundColor: '#3498db', color: 'white', border: 'none', 
-            borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', display: 'flex', alignItems: 'center',
-            boxShadow: '0 4px 6px rgba(52, 152, 219, 0.2)'
-          }}>
-            <i className="fa-solid fa-file-export" style={{ marginRight: '8px' }}></i>
-            Exporter PDF
-          </button>
-        </div>
+          {chargement ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement du registre…</div>
+          ) : filtered.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Aucun résultat trouvé.</div>
+          ) : filtered.map((item, i) => {
+            const failed = item.b_failureswitch === 1;
+            return (
+              <div key={i} style={{
+                display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 100px',
+                padding: '14px 20px', fontSize: 13, alignItems: 'center',
+                borderBottom: i === filtered.length - 1 ? 'none' : '1px solid var(--border)',
+              }}>
+                <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.date_treatment)}</div>
+                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {item.first_name} {item.last_name}
+                </div>
+                <div className="num serif" style={{ fontSize: 16, fontWeight: 500, color: 'var(--accent)' }}>{item.tooth_palmer_number || '—'}</div>
+                <div className="mono" style={{ fontSize: 12 }}>{item.batch_number || '—'}</div>
+                <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.expiry_date)}</div>
+                <div>
+                  {failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}
+                </div>
+                <div>
+                  {item.attached_doc_url ? (
+                    <a href={`http://localhost:5000${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
+                       style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
+                      <Icon name="file" size={13} /> Voir
+                    </a>
+                  ) : (
+                    <span style={{ color: 'var(--ink-4)', fontSize: 12 }}>—</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </Card>
       </div>
-
-      {chargement ? (
-        <div style={{ textAlign: 'center', padding: '50px', color: '#64748b' }}>
-          <i className="fa-solid fa-spinner fa-spin fa-2x"></i>
-          <p style={{ marginTop: '10px' }}>Chargement du registre...</p>
-        </div>
-      ) : (
-        <div style={{ backgroundColor: 'white', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.05)', overflow: 'hidden', border: '1px solid #e2e8f0' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-            <thead>
-              <tr style={{ backgroundColor: '#f1f5f9', borderBottom: '2px solid #e2e8f0' }}>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>Date</th>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>Patient</th>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>Dent (Palmer)</th>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>N° de Lot</th>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>Péremption</th>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>Statut Clinique</th>
-                <th style={{ padding: '16px', color: '#475569', fontWeight: '600', fontSize: '14px' }}>Document</th>
-              </tr>
-            </thead>
-            <tbody>
-              {registreFiltre.length === 0 ? (
-                <tr>
-                  <td colSpan="7" style={{ padding: '40px', textAlign: 'center', color: '#94a3b8' }}>
-                    <i className="fa-solid fa-clipboard-list fa-3x" style={{ marginBottom: '15px', color: '#cbd5e1' }}></i>
-                    <br/>
-                    Aucun résultat trouvé dans le registre.
-                  </td>
-                </tr>
-              ) : (
-                registreFiltre.map((item, index) => (
-                  <tr key={index} style={{ borderBottom: '1px solid #e2e8f0', transition: 'background-color 0.2s' }} onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#f8fafc'} onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}>
-                    
-                    <td style={{ padding: '16px', color: '#1e293b', fontWeight: '500' }}>{formatDate(item.date_treatment)}</td>
-                    <td style={{ padding: '16px', fontWeight: 'bold', color: '#3498db' }}>{item.first_name} {item.last_name}</td>
-                    <td style={{ padding: '16px', color: '#475569' }}>
-                      <div style={{ display: 'flex', alignItems: 'center' }}>
-                        <i className="fa-solid fa-tooth" style={{ marginRight: '8px', color: '#cbd5e1' }}></i>
-                        {item.tooth_palmer_number || '-'}
-                      </div>
-                    </td>
-                    <td style={{ padding: '16px', color: '#1e293b', fontFamily: 'monospace', fontSize: '14px' }}>{item.batch_number || '-'}</td>
-                    <td style={{ padding: '16px', color: '#64748b', fontSize: '14px' }}>{formatDate(item.expiry_date)}</td>
-                    <td style={{ padding: '16px' }}>
-                      {item.b_failureswitch === 1 ? (
-                        <span style={{ backgroundColor: '#fee2e2', color: '#991b1b', padding: '6px 12px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold' }}>
-                          <i className="fa-solid fa-triangle-exclamation" style={{ marginRight: '5px' }}></i> Échec
-                        </span>
-                      ) : (
-                        <span style={{ backgroundColor: '#d1fae5', color: '#065f46', padding: '6px 12px', borderRadius: '20px', fontSize: '12px', fontWeight: 'bold' }}>
-                          <i className="fa-solid fa-check" style={{ marginRight: '5px' }}></i> Succès
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ padding: '16px' }}>
-                      {item.attached_doc_url ? (
-                        <a href={`http://localhost:5000${item.attached_doc_url}`} target="_blank" rel="noopener noreferrer" style={{ color: '#10b981', textDecoration: 'none', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          <i className="fa-solid fa-file-pdf"></i> Voir le doc
-                        </a>
-                      ) : (
-                        <span style={{ color: '#94a3b8', fontSize: '13px' }}>Aucun</span>
-                      )}
-                    </td>
-
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   );
 }

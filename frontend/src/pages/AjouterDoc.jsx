@@ -1,39 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, useToast } from '../components/primitives';
 
-export default function AjouterDocuments() {
+export default function AjouterDocuments({ onOpenCmdK }) {
   const navigate = useNavigate();
+  const { push } = useToast();
   const [patients, setPatients] = useState([]);
-  const [formData, setFormData] = useState({
-    id_patient: '',
-    type_document: 'Certificat de Lot'
-  });
+  const [formData, setFormData] = useState({ id_patient: '', type_document: 'Certificat de Lot' });
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
 
-  // Charger la liste des patients pour le menu déroulant 
   useEffect(() => {
     const fetchPatients = async () => {
       try {
-        // Récupérer le badge du docteur connecté
-        const userStr = localStorage.getItem('user');
-        const currentUser = userStr ? JSON.parse(userStr) : null;
-        const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
-
-        // Envoyer la requête avec le badge dans les headers
+        const token = localStorage.getItem('token');
         const res = await fetch('http://localhost:5000/api/patients', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            'f-sysdoctor': doctorId
-          }
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         });
-        
-        if (res.ok) {
-            setPatients(await res.json());
-        }
+        if (res.ok) setPatients(await res.json());
       } catch (err) {
-        console.error("Erreur chargement patients", err);
+        console.error('Erreur chargement patients', err);
       }
     };
     fetchPatients();
@@ -42,10 +30,9 @@ export default function AjouterDocuments() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!fichier || !formData.id_patient) {
-      alert("Veuillez sélectionner un patient et un fichier.");
+      push('Veuillez sélectionner un patient et un fichier', { tone: 'warn' });
       return;
     }
-
     setIsUploading(true);
 
     const data = new FormData();
@@ -53,101 +40,100 @@ export default function AjouterDocuments() {
     data.append('id_patient', formData.id_patient);
     data.append('type_document', formData.type_document);
 
-try {
-      // On récupère le badge du docteur connecté
-      const userStr = localStorage.getItem('user');
-      const currentUser = userStr ? JSON.parse(userStr) : null;
-      const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
-
+    try {
+      const token = localStorage.getItem('token');
       const response = await fetch('http://localhost:5000/api/upload-document', {
         method: 'POST',
-        headers: {
-          'f-sysdoctor': doctorId // On envoie le badge 
-        },
-        body: data
+        headers: { 'Authorization': `Bearer ${token}` },
+        body: data,
       });
 
       if (response.ok) {
-        alert("Document ajouté avec succès au dossier de traçabilité !");
-        navigate('/tracabilite'); 
+        push('Document ajouté avec succès', { tone: 'success' });
+        navigate('/tracabilite');
       } else {
-        alert("Erreur lors de l'envoi.");
+        push('Erreur lors de l\'envoi', { tone: 'danger' });
       }
     } catch (error) {
-      console.error("Erreur réseau", error);
-      alert("Impossible de joindre le serveur.");
+      console.error('Erreur réseau', error);
+      push('Impossible de joindre le serveur', { tone: 'danger' });
     } finally {
       setIsUploading(false);
     }
   };
 
+  const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 };
+  const selectStyle = {
+    width: '100%', padding: '10px 12px',
+    background: 'var(--surface)', color: 'var(--ink-1)',
+    border: '1px solid var(--border-2)', borderRadius: 8,
+    fontSize: 13, outline: 'none', height: 38,
+  };
+
   return (
-    <div style={{ padding: '30px', animation: 'fadeIn 0.3s', backgroundColor: '#f8fafc', minHeight: '100vh' }}>
-      
-      <button onClick={() => navigate(-1)} style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', marginBottom: '20px', display: 'flex', alignItems: 'center', fontSize: '15px' }}>
-        <i className="fa-solid fa-arrow-left" style={{ marginRight: '8px' }}></i> Retour
-      </button>
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        breadcrumbs={['Traçabilité', 'Ajouter un document']}
+        title="Ajouter un document de traçabilité"
+        subtitle="Importez un PDF, certificat de lot ou fiche de pose au dossier d'un patient"
+        actions={<Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate(-1)}>Retour</Button>}
+      />
 
-      <div style={{ maxWidth: '600px', margin: '0 auto', backgroundColor: 'white', padding: '40px', borderRadius: '12px', boxShadow: '0 4px 10px rgba(0,0,0,0.05)' }}>
-        
-        <h2 style={{ marginTop: 0, color: '#1e293b', marginBottom: '30px', textAlign: 'center' }}>
-          <i className="fa-solid fa-file-medical" style={{ color: '#3498db', marginRight: '10px' }}></i>
-          Ajouter un Document de Traçabilité
-        </h2>
+      <div className="page-fade" style={{ padding: 32 }}>
+        <Card style={{ maxWidth: 640, margin: '0 auto' }}>
+          <form onSubmit={handleSubmit}>
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Patient concerné</label>
+              <select value={formData.id_patient} onChange={(e) => setFormData({ ...formData, id_patient: e.target.value })} required style={selectStyle}>
+                <option value="">— Sélectionner un patient —</option>
+                {patients.map((p) => (
+                  <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>
+                ))}
+              </select>
+            </div>
 
-        <form onSubmit={handleSubmit}>
-          
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Patient concerné</label>
-            <select 
-              value={formData.id_patient} 
-              onChange={(e) => setFormData({...formData, id_patient: e.target.value})}
-              style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', outline: 'none', backgroundColor: '#f8fafc' }}
-              required
-            >
-              <option value="">-- Sélectionner un patient --</option>
-              {patients.map(p => (
-                <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>
-              ))}
-            </select>
-          </div>
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Type de document</label>
+              <select value={formData.type_document} onChange={(e) => setFormData({ ...formData, type_document: e.target.value })} style={selectStyle}>
+                <option value="Certificat de Lot">Certificat de Lot</option>
+                <option value="Fiche de Pose">Fiche de Pose</option>
+                <option value="Carte Patient">Carte Patient d'Implant</option>
+                <option value="Autre">Autre document médical</option>
+              </select>
+            </div>
 
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Type de document</label>
-            <select 
-              value={formData.type_document} 
-              onChange={(e) => setFormData({...formData, type_document: e.target.value})}
-              style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', outline: 'none', backgroundColor: '#f8fafc' }}
-            >
-              <option value="Certificat de Lot">Certificat de Lot</option>
-              <option value="Fiche de Pose">Fiche de Pose</option>
-              <option value="Carte Patient">Carte Patient d'Implant</option>
-              <option value="Autre">Autre document médical</option>
-            </select>
-          </div>
+            <div style={{
+              marginBottom: 24,
+              border: '2px dashed var(--border-2)', borderRadius: 'var(--radius)',
+              padding: 32, textAlign: 'center',
+              background: 'var(--surface-2)', position: 'relative',
+              transition: 'border-color .15s, background .15s',
+            }}>
+              <Icon name="upload" size={32} stroke="var(--ink-3)" />
+              <p style={{ margin: '12px 0 0', color: 'var(--ink-2)', fontSize: 13, fontWeight: 500 }}>
+                {fichier ? fichier.name : 'Cliquez pour sélectionner un fichier'}
+              </p>
+              <p style={{ margin: '4px 0 0', color: 'var(--ink-3)', fontSize: 11.5 }}>
+                Formats acceptés : PDF, JPG, PNG
+              </p>
+              <input
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png"
+                onChange={(e) => setFichier(e.target.files[0])}
+                style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+                required
+              />
+            </div>
 
-          <div style={{ marginBottom: '30px', border: '2px dashed #cbd5e1', borderRadius: '8px', padding: '30px', textAlign: 'center', backgroundColor: '#f8fafc', position: 'relative' }}>
-            <i className="fa-solid fa-cloud-arrow-up" style={{ fontSize: '40px', color: '#94a3b8', marginBottom: '15px' }}></i>
-            <p style={{ margin: 0, color: '#64748b', fontSize: '14px', fontWeight: '500' }}>
-              {fichier ? fichier.name : "Cliquez pour sélectionner un fichier (PDF, JPG, PNG)"}
-            </p>
-            <input 
-              type="file" 
-              accept=".pdf,.jpg,.jpeg,.png"
-              onChange={(e) => setFichier(e.target.files[0])}
-              style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
-              required
-            />
-          </div>
-
-          <button type="submit" disabled={isUploading} style={{
-            width: '100%', padding: '14px', borderRadius: '8px', backgroundColor: isUploading ? '#94a3b8' : '#10b981', color: 'white',
-            fontWeight: 'bold', fontSize: '16px', border: 'none', cursor: isUploading ? 'not-allowed' : 'pointer', transition: 'background-color 0.2s'
-          }}>
-            {isUploading ? "Envoi en cours..." : "Enregistrer le document"}
-          </button>
-
-        </form>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <Button type="submit" disabled={isUploading} leading={<Icon name="check" size={14} />} style={{ flex: 1 }}>
+                {isUploading ? 'Envoi en cours…' : 'Enregistrer le document'}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => navigate(-1)}>Annuler</Button>
+            </div>
+          </form>
+        </Card>
       </div>
     </div>
   );

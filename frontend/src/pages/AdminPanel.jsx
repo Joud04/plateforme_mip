@@ -1,0 +1,268 @@
+import { useState, useEffect } from 'react';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, Badge, Input, IconButton, useToast } from '../components/primitives';
+
+export default function AdminPanel({ onOpenCmdK }) {
+  const { push } = useToast();
+  const [activeTab, setActiveTab] = useState('utilisateurs');
+  const [users, setUsers] = useState([]);
+  const [implants, setImplants] = useState([]);
+  const [newImplant, setNewImplant] = useState({ reference: '', summary: '', EAN14: '' });
+  const [loading, setLoading] = useState(true);
+
+  const fetchAdminData = async () => {
+    setLoading(true);
+    try {
+      const token = localStorage.getItem('token');
+      const headers = { 'Authorization': `Bearer ${token}` };
+
+      const [resUsers, resImplants] = await Promise.all([
+        fetch('http://localhost:5000/api/admin/users', { headers }),
+        fetch('http://localhost:5000/api/admin/implants', { headers }),
+      ]);
+
+      if (resUsers.ok && resImplants.ok) {
+        setUsers(await resUsers.json());
+        setImplants(await resImplants.json());
+      } else {
+        push('Accès refusé. Droits administrateur requis.', { tone: 'danger' });
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchAdminData();
+  }, []);
+
+  const handleAddImplant = async (e) => {
+    e.preventDefault();
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch('http://localhost:5000/api/admin/implants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify(newImplant),
+      });
+
+      if (res.ok) {
+        push('Implant ajouté au catalogue', { tone: 'success' });
+        setNewImplant({ reference: '', summary: '', EAN14: '' });
+        fetchAdminData();
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleToggleStatus = async (user) => {
+    const action = user.is_active ? 'suspendre' : 'réactiver';
+    if (!window.confirm(`Voulez-vous ${action} le compte de ${user.username} ?`)) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`http://localhost:5000/api/admin/users/${user.id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ is_active: user.is_active ? 0 : 1 }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        push(data.message, { tone: 'success' });
+        fetchAdminData();
+      } else {
+        push(data.message || `Impossible de ${action} ce compte.`, { tone: 'danger' });
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteImplant = async (id) => {
+    if (!window.confirm('Voulez-vous vraiment retirer cet implant du catalogue global ?')) return;
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`http://localhost:5000/api/admin/implants/${id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+
+      if (res.ok) {
+        push('Implant retiré', { tone: 'success' });
+        fetchAdminData();
+      } else {
+        const errorData = await res.json();
+        push(errorData.message || 'Suppression impossible', { tone: 'danger' });
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 };
+
+  return (
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        title="Super-Administration"
+        subtitle="Gérer les utilisateurs et le catalogue mondial d'implants"
+        breadcrumbs={['Système', 'Administration']}
+      />
+
+      <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+          <MiniStat label="Utilisateurs totaux" value={users.length} icon="users" />
+          <MiniStat label="Docteurs inscrits" value={users.filter((u) => u.role === 'Docteur').length} icon="shield-check" />
+          <MiniStat label="Catalogue d'implants" value={implants.length} icon="database" />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8, alignSelf: 'flex-start' }}>
+          {[
+            { k: 'utilisateurs', label: 'Comptes utilisateurs', icon: 'users' },
+            { k: 'catalogue',    label: 'Catalogue global',     icon: 'database' },
+          ].map((t) => (
+            <button key={t.k} onClick={() => setActiveTab(t.k)} style={{
+              padding: '6px 12px', borderRadius: 6, border: 'none', cursor: 'pointer',
+              background: activeTab === t.k ? 'var(--surface)' : 'transparent',
+              color: activeTab === t.k ? 'var(--ink-1)' : 'var(--ink-2)',
+              fontSize: 12.5, fontWeight: activeTab === t.k ? 500 : 400,
+              boxShadow: activeTab === t.k ? 'var(--shadow-1)' : 'none',
+              display: 'inline-flex', alignItems: 'center', gap: 6,
+            }}>
+              <Icon name={t.icon} size={13} />
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <Card style={{ padding: 60, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement des données…</Card>
+        ) : activeTab === 'utilisateurs' ? (
+          <Card padded={false}>
+            <div style={{
+              display: 'grid', gridTemplateColumns: '70px 1.4fr 1.8fr 110px 100px 110px',
+              padding: '12px 20px',
+              fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
+              borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
+            }}>
+              <div>ID</div>
+              <div>Nom d'utilisateur</div>
+              <div>Email</div>
+              <div>Rôle</div>
+              <div>Statut</div>
+              <div></div>
+            </div>
+            {users.map((u, i) => {
+              const actif = u.is_active !== 0;
+              return (
+                <div key={u.id} style={{
+                  display: 'grid', gridTemplateColumns: '70px 1.4fr 1.8fr 110px 100px 110px',
+                  padding: '14px 20px', fontSize: 13, alignItems: 'center',
+                  borderBottom: i === users.length - 1 ? 'none' : '1px solid var(--border)',
+                  opacity: actif ? 1 : 0.55,
+                }}>
+                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>#{u.id}</div>
+                  <div style={{ fontWeight: 500 }}>{u.username}</div>
+                  <div style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{u.email}</div>
+                  <div>
+                    {u.role === 'Admin' && <Badge tone="info" dot>Admin</Badge>}
+                    {u.role === 'Docteur' && <Badge tone="accent" dot>Docteur</Badge>}
+                    {u.role === 'Patient' && <Badge tone="default" dot>Patient</Badge>}
+                  </div>
+                  <div>
+                    {actif ? <Badge tone="accent" dot>Actif</Badge> : <Badge tone="danger" dot>Suspendu</Badge>}
+                  </div>
+                  <div>
+                    <Button
+                      variant={actif ? 'secondary' : 'primary'}
+                      size="sm"
+                      onClick={() => handleToggleStatus({ ...u, is_active: actif ? 1 : 0 })}
+                    >
+                      {actif ? 'Suspendre' : 'Réactiver'}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </Card>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 16 }}>
+            <Card>
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Catalogue</div>
+                <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Ajouter un implant</div>
+              </div>
+              <form onSubmit={handleAddImplant}>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={labelStyle}>Référence</label>
+                  <Input required value={newImplant.reference} onChange={(e) => setNewImplant({ ...newImplant, reference: e.target.value })} placeholder="Ex: NC1234" />
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={labelStyle}>Description</label>
+                  <Input required value={newImplant.summary} onChange={(e) => setNewImplant({ ...newImplant, summary: e.target.value })} placeholder="Implant Ø3.5 L10mm" />
+                </div>
+                <div style={{ marginBottom: 18 }}>
+                  <label style={labelStyle}>Code EAN14</label>
+                  <Input value={newImplant.EAN14} onChange={(e) => setNewImplant({ ...newImplant, EAN14: e.target.value })} placeholder="03701045..." />
+                </div>
+                <Button type="submit" leading={<Icon name="plus" size={14} />} style={{ width: '100%' }}>Enregistrer</Button>
+              </form>
+            </Card>
+
+            <Card padded={false}>
+              <div style={{
+                display: 'grid', gridTemplateColumns: '1fr 2fr 1fr 60px',
+                padding: '12px 20px',
+                fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
+                borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
+              }}>
+                <div>Référence</div>
+                <div>Description</div>
+                <div>EAN14</div>
+                <div></div>
+              </div>
+              {implants.length === 0 ? (
+                <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Catalogue vide.</div>
+              ) : implants.map((imp, i) => (
+                <div key={imp.id} style={{
+                  display: 'grid', gridTemplateColumns: '1fr 2fr 1fr 60px',
+                  padding: '14px 20px', fontSize: 13, alignItems: 'center',
+                  borderBottom: i === implants.length - 1 ? 'none' : '1px solid var(--border)',
+                }}>
+                  <div className="mono" style={{ fontWeight: 500 }}>{imp.reference}</div>
+                  <div style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{imp.summary}</div>
+                  <div className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{imp.EAN14 || '—'}</div>
+                  <div>
+                    <IconButton tooltip="Supprimer" onClick={() => handleDeleteImplant(imp.id)}><Icon name="trash" size={14} stroke="var(--danger)" /></IconButton>
+                  </div>
+                </div>
+              ))}
+            </Card>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value, icon }) {
+  return (
+    <Card style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div style={{
+        width: 38, height: 38, borderRadius: 9,
+        background: 'var(--accent-bg)', color: 'var(--accent)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+      }}>
+        <Icon name={icon} size={16} />
+      </div>
+      <div>
+        <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{label}</div>
+        <div className="num serif" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.01em', marginTop: 2 }}>{value}</div>
+      </div>
+    </Card>
+  );
+}

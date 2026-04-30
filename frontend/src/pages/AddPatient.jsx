@@ -1,117 +1,158 @@
 import { useState } from 'react';
-import Header from '../components/Header';
 import { useNavigate } from 'react-router-dom';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, Input, useToast } from '../components/primitives';
 
-export default function AddPatient() {
+export default function AddPatient({ onOpenCmdK }) {
   const navigate = useNavigate();
+  const { push } = useToast();
 
-  // On crée une "mémoire" pour stocker ce que l'utilisateur tape
   const [formData, setFormData] = useState({
-    civility: '', 
+    civility: '',
     nom: '',
     prenom: '',
     date_naissance: '',
     email: '',
-    telephone: ''
+    telephone: '',
   });
 
-  // Mettre à jour la mémoire à chaque touche pressée
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData({ ...formData, [name]: value });
   };
 
-  // Fonction déclenchée quand on clique sur Enregistrer
+  const [codeActivation, setCodeActivation] = useState(null);
+
   const handleSubmit = async (e) => {
-    e.preventDefault(); // Empêche la page de se recharger
-
+    e.preventDefault();
     try {
-      //On récupère l'ID du docteur connecté
-      const userStr = localStorage.getItem('user');
-      const currentUser = userStr ? JSON.parse(userStr) : null;
-      const doctorId = (currentUser && currentUser.f_sysdoctor) ? currentUser.f_sysdoctor : '';
-
+      const token = localStorage.getItem('token');
       const reponse = await fetch('http://localhost:5000/api/patients', {
         method: 'POST',
-        headers: { 
+        headers: {
           'Content-Type': 'application/json',
-          'f-sysdoctor': doctorId // On envoie le badge à la base de données 
+          'Authorization': `Bearer ${token}`,
         },
-        body: JSON.stringify(formData) // On transforme nos données en texte JSON
+        body: JSON.stringify(formData),
       });
-
+      const data = await reponse.json();
       if (reponse.ok) {
-        alert('Patient ajouté avec succès !');
-        navigate('/patients/liste'); // On redirige vers le tableau pour voir le résultat
+        push('Patient ajouté avec succès', { tone: 'success' });
+        if (data.activation_code) {
+          // On affiche le code au docteur pour qu'il puisse le transmettre si l'email échoue
+          setCodeActivation({ code: data.activation_code, email: formData.email });
+        } else {
+          navigate('/patients');
+        }
       } else {
-        alert('Erreur lors de l\'ajout.');
+        push('Erreur lors de l\'ajout', { tone: 'danger' });
       }
     } catch (erreur) {
-      console.error("Erreur de connexion :", erreur);
-      alert('Impossible de contacter le serveur.');
+      console.error('Erreur de connexion :', erreur);
+      push('Impossible de contacter le serveur', { tone: 'danger' });
     }
   };
 
+  const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 };
+  const selectStyle = {
+    width: '100%', padding: '10px 12px',
+    background: 'var(--surface)', color: 'var(--ink-1)',
+    border: '1px solid var(--border-2)', borderRadius: 8,
+    fontSize: 13, outline: 'none', height: 36,
+  };
+
   return (
-    <div style={{ animation: 'fadeIn 0.3s' }}>
-      <Header title="Ajouter un nouveau patient" />
-      
-      <button className="btn-back" onClick={() => navigate(-1)}>
-          <i className="fa-solid fa-arrow-left"></i> Retour
-      </button>
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        breadcrumbs={['Patients', 'Ajouter']}
+        title="Ajouter un nouveau patient"
+        subtitle="Saisissez les informations du dossier patient"
+        actions={
+          <Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate(-1)}>Retour</Button>
+        }
+      />
 
-      <div className="form-container">
-        <form onSubmit={handleSubmit}>
-            <div className="form-grid">
-                
-                <div className="form-group">
-                    <label>Civilité</label>
-                    <select 
-                        className="form-input" 
-                        name="civility" 
-                        value={formData.civility} 
-                        onChange={handleChange} 
-                        required
-                    >
-                        <option value="" disabled>Sélectionnez...</option>
-                        <option value="1">M.</option>
-                        <option value="3">Mme</option>
-                        <option value="2">Autre</option>
-                    </select>
+      <div className="page-fade" style={{ padding: 32 }}>
+        {codeActivation && (
+          <Card style={{ maxWidth: 760, marginBottom: 16, background: 'var(--accent-bg)', border: '1px solid var(--accent-border)' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 9, background: 'var(--surface)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Icon name="check" size={18} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginBottom: 4 }}>Patient enregistré · Code d'activation généré</div>
+                <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: '0 0 12px', lineHeight: 1.5 }}>
+                  Un email a été envoyé à <strong>{codeActivation.email || 'l\'adresse renseignée'}</strong> avec le code ci-dessous.
+                  Si l'email n'est pas reçu, transmettez-le directement au patient.
+                </p>
+                <div className="mono" style={{
+                  fontSize: 22, letterSpacing: 4,
+                  padding: '12px 18px',
+                  background: 'var(--surface)',
+                  border: '1px dashed var(--accent-border)',
+                  borderRadius: 8,
+                  textAlign: 'center', fontWeight: 600,
+                  color: 'var(--accent)',
+                  marginBottom: 12,
+                }}>
+                  {codeActivation.code}
                 </div>
-
-                <div className="form-group">
-                    <label>Nom</label>
-                    <input type="text" className="form-input" name="nom" required
-                           value={formData.nom} onChange={handleChange} placeholder="Ex: Dupont" />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <Button onClick={() => navigate('/patients')} leading={<Icon name="check" size={13} />}>Terminer</Button>
+                  <Button variant="secondary" onClick={() => { navigator.clipboard.writeText(codeActivation.code); push('Code copié', { tone: 'success' }); }}>Copier le code</Button>
                 </div>
-                <div className="form-group">
-                    <label>Prénom</label>
-                    <input type="text" className="form-input" name="prenom" required
-                           value={formData.prenom} onChange={handleChange} placeholder="Ex: Jean" />
-                </div>
-                <div className="form-group">
-                    <label>Date de naissance</label>
-                    <input type="date" className="form-input" name="date_naissance" 
-                           value={formData.date_naissance} onChange={handleChange} />
-                </div>
-                <div className="form-group">
-                    <label>Email</label>
-                    <input type="email" className="form-input" name="email" 
-                           value={formData.email} onChange={handleChange} placeholder="jean.dupont@email.com" />
-                </div>
-                <div className="form-group">
-                    <label>Téléphone</label>
-                    <input type="tel" className="form-input" name="telephone" 
-                           value={formData.telephone} onChange={handleChange} placeholder="06 12 34 56 78" />
-                </div>
+              </div>
             </div>
-            
-            <button type="submit" className="btn-primary">
-                <i className="fa-solid fa-floppy-disk" style={{ marginRight: '8px' }}></i>
-                Enregistrer le patient
-            </button>
-        </form>
+          </Card>
+        )}
+
+        <Card style={{ maxWidth: 760 }}>
+          <form onSubmit={handleSubmit}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+              <div>
+                <label style={labelStyle}>Civilité</label>
+                <select name="civility" value={formData.civility} onChange={handleChange} required style={selectStyle}>
+                  <option value="" disabled>Sélectionnez…</option>
+                  <option value="1">M.</option>
+                  <option value="3">Mme</option>
+                  <option value="2">Autre</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={labelStyle}>Date de naissance</label>
+                <Input type="date" name="date_naissance" value={formData.date_naissance} onChange={handleChange} />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Nom</label>
+                <Input name="nom" required value={formData.nom} onChange={handleChange} placeholder="Ex: Dupont" />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Prénom</label>
+                <Input name="prenom" required value={formData.prenom} onChange={handleChange} placeholder="Ex: Jean" />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Email</label>
+                <Input type="email" name="email" value={formData.email} onChange={handleChange} placeholder="jean.dupont@email.com" leading={<Icon name="mail" size={14} />} />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Téléphone</label>
+                <Input type="tel" name="telephone" value={formData.telephone} onChange={handleChange} placeholder="06 12 34 56 78" leading={<Icon name="phone" size={14} />} />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, marginTop: 24, paddingTop: 18, borderTop: '1px solid var(--border)' }}>
+              <Button type="submit" leading={<Icon name="check" size={14} />}>Enregistrer le patient</Button>
+              <Button type="button" variant="secondary" onClick={() => navigate(-1)}>Annuler</Button>
+            </div>
+          </form>
+        </Card>
       </div>
     </div>
   );

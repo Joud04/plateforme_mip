@@ -2,9 +2,12 @@ import { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
 import Sidebar from './components/Sidebar';
+import CmdK from './components/CmdK';
+import { ToastProvider } from './components/primitives';
+
 import Dashboard from './pages/Dashboard';
 import Patients from './pages/Patients';
-import AddPatient from './pages/AddPatient'; 
+import AddPatient from './pages/AddPatient';
 import PatientList from './pages/PatientList';
 import Biomateriaux from './pages/Biomateriaux';
 import ScannerImplant from './pages/ScannerImplant';
@@ -14,77 +17,113 @@ import PatientPortal from './pages/PatientPortal';
 import Profile from './pages/Profile';
 import Settings from './pages/Settings';
 import PatientDetail from './pages/PatientDetail';
-
+import ForgotPassword from './pages/ForgotPassword';
+import ResetPassword from './pages/ResetPassword';
 import Register from './pages/Register';
+import AdminPanel from './pages/AdminPanel';
+import Feedback from './pages/Feedback';
+import Articles from './pages/Articles';
+import ArticleDetail from './pages/ArticleDetail';
 import Login from './pages/Login';
 
 function App() {
-  //On vérifie si l'utilisateur est déjà connecté au lieu de mettre false par défaut
   const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('token'));
+  const [cmdkOpen, setCmdkOpen] = useState(false);
+
+  // Applique le thème (light/dark) au document — par défaut clair
+  useEffect(() => {
+    const savedTheme = localStorage.getItem('app-theme') || 'light';
+    document.documentElement.dataset.theme = savedTheme;
+    const savedDensity = localStorage.getItem('app-density') || 'normal';
+    document.documentElement.dataset.density = savedDensity;
+  }, []);
+
+  // Raccourci ⌘K / Ctrl+K
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdkOpen((o) => !o);
+      }
+      if (e.key === 'Escape') setCmdkOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // Zone publique
   if (!isAuthenticated) {
     return (
-      <Router>
-        <Routes>
-          <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
-          <Route path="/register" element={<Register />} />
-          {/* Si l'utilisateur essaie d'aller n'importe où ailleurs, on le force sur /login */}
-          <Route path="*" element={<Navigate to="/login" />} />
-        </Routes>
-      </Router>
+      <ToastProvider>
+        <Router>
+          <Routes>
+            <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
+            <Route path="/register" element={<Register />} />
+            <Route path="/forgot-password" element={<ForgotPassword />} />
+            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="*" element={<Navigate to="/login" />} />
+          </Routes>
+        </Router>
+      </ToastProvider>
     );
   }
 
   // Zone privée (connectée)
   const userStr = localStorage.getItem('user');
   const currentUser = userStr ? JSON.parse(userStr) : null;
-  const isPatient = currentUser && currentUser.f_syspatient; // On détecte si c'est un patient
-  useEffect(() => {
-    const savedTheme = localStorage.getItem('app-theme') || 'light';
-    document.body.className = savedTheme + "-theme";
-  }, []);
+  const isPatient = currentUser && currentUser.f_syspatient;
 
-  // Route spécifique pour un patient
+  // Patient : portail dédié
   if (isPatient) {
     return (
-      <Router>
-        <Routes>
-          {/* Le patient n'a accès qu'à son portail. S'il tente une autre URL, il revient à la racine */}
-          <Route path="/" element={<PatientPortal />} />
-          <Route path="/profil" element={<Profile />} />
-          <Route path="/parametres" element={<Settings />} />
-          <Route path="*" element={<Navigate to="/" />} />
-        </Routes>
-      </Router>
+      <ToastProvider>
+        <Router>
+          <Routes>
+            <Route path="/" element={<PatientPortal />} />
+            <Route path="/profil" element={<Profile />} />
+            <Route path="/parametres" element={<Settings />} />
+            <Route path="/feedback" element={<Feedback />} />
+            <Route path="/articles" element={<Articles />} />
+            <Route path="/articles/:id" element={<ArticleDetail />} />
+            <Route path="*" element={<Navigate to="/" />} />
+          </Routes>
+        </Router>
+      </ToastProvider>
     );
   }
 
-  // Route pour les docteurs et admins
+  // Docteur / Admin
   return (
-    <Router>
-      <div style={{ display: 'flex', height: '100vh', width: '100vw', backgroundColor: '#F3F5F7' }}>
-        <Sidebar />
-        <main className="main-content" style={{ flexGrow: 1, overflowY: 'auto' }}>
-          <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/patients" element={<Patients />} />
-            <Route path="/ajouter-patient" element={<AddPatient />} /> 
-            <Route path="/patients/liste" element={<PatientList />} />
-            <Route path="/biomateriaux" element={<Biomateriaux />} />
-            <Route path="/scanner-implant" element={<ScannerImplant />} />
-            <Route path="/tracabilite" element={<Tracabilite />} />
-            <Route path="/ajouter-documents" element={<AjouterDocuments />} />
-            <Route path="/profil" element={<Profile />} />
-            <Route path="/parametres" element={<Settings />} />
-            <Route path="/patients/:id" element={<PatientDetail />} />
-            <Route path="/login" element={<Navigate to="/" />} />
-            <Route path="/register" element={<Navigate to="/" />} />
-            <Route path="*" element={<Navigate to="/" />} />
-          </Routes>
-        </main>
-      </div>
-    </Router>
+    <ToastProvider>
+      <Router>
+        <div style={{ display: 'flex', minHeight: '100vh', width: '100%', background: 'var(--bg)' }}>
+          <Sidebar />
+          <main style={{ flex: 1, minWidth: 0, background: 'var(--bg)', overflowY: 'auto' }}>
+            <Routes>
+              <Route path="/" element={<Dashboard onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/patients" element={<Patients onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/ajouter-patient" element={<AddPatient onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/patients/liste" element={<PatientList onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/biomateriaux" element={<Biomateriaux onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/scanner-implant" element={<ScannerImplant onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/tracabilite" element={<Tracabilite onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/ajouter-documents" element={<AjouterDocuments onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/profil" element={<Profile onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/parametres" element={<Settings onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/patients/:id" element={<PatientDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/admin" element={<AdminPanel onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/feedback" element={<Feedback onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/articles" element={<Articles onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/articles/:id" element={<ArticleDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/login" element={<Navigate to="/" />} />
+              <Route path="/register" element={<Navigate to="/" />} />
+              <Route path="*" element={<Navigate to="/" />} />
+            </Routes>
+          </main>
+          <CmdK open={cmdkOpen} onClose={() => setCmdkOpen(false)} />
+        </div>
+      </Router>
+    </ToastProvider>
   );
 }
 

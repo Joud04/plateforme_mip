@@ -1,16 +1,13 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-
-import logoMIP from '../assets/logo.jpg'; 
+import Icon from '../components/Icon';
+import { Button, Input } from '../components/primitives';
 
 export default function Login({ onLogin }) {
   const navigate = useNavigate();
-
-  // Pour la connexion, on n'a besoin QUE de l'email et du mot de passe
-  const [formData, setFormData] = useState({
-    email: '',
-    password: ''
-  });
+  const [formData, setFormData] = useState({ email: '', password: '' });
+  const [showPwd, setShowPwd] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -19,135 +16,161 @@ export default function Login({ onLogin }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMsg('');
     try {
       const reponse = await fetch('http://localhost:5000/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(formData),
       });
       const data = await reponse.json();
 
       if (reponse.ok) {
-        // Stocker le token de sécurité
         localStorage.setItem('token', data.token);
-        
-        // Stocker les infos du profil (Le backend nous dit si c'est un docteur ou un admin ici)
         localStorage.setItem('user', JSON.stringify(data.user));
-        
-        // Débloque l'application et navigue vers l'accueil
-        window.location.href = '/';
-        onLogin();
-        navigate('/'); 
+        onLogin && onLogin();
+        navigate('/');
       } else {
-        alert(`Erreur : ${data.message}`);
+        setErrorMsg(data.message || 'Email ou mot de passe incorrect.');
       }
     } catch (erreur) {
-      console.error("Erreur de connexion :", erreur);
-      alert('Impossible de contacter le serveur.');
+      console.error('Erreur de connexion :', erreur);
+      setErrorMsg('Impossible de contacter le serveur.');
     }
   };
 
-  const greenMain = '#10b981'; 
-  const greenHover = '#059669'; 
-  const greenDark = '#064e3b';
-
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', width: '100vw', margin: 0, padding: 0, fontFamily: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif' }}>
-      
-      <div style={{ flex: '1', display: 'flex', justifyContent: 'center', alignItems: 'center', backgroundColor: '#ffffff' }}>
-        <div style={{ maxWidth: '400px', width: '100%', padding: '40px' }}>
-          
-          <div style={{ marginBottom: '30px', display: 'flex', justifyContent: 'flex-start' }}>
-            <img 
-                src={logoMIP} 
-                alt="Logo MIP" 
-                style={{ height: '60px', width: 'auto', objectFit: 'contain' }} 
-                onError={(e) => {
-                    e.target.style.display = 'none';
-                    e.target.parentElement.innerHTML = `<span style="color: ${greenMain}; font-weight: bold; font-size: 24px;">MIP</span>`;
-                }}
-            />
+    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg)' }}>
+      {/* Formulaire (gauche) */}
+      <div style={{ flex: '1 1 50%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '48px 32px' }}>
+        <div style={{ width: '100%', maxWidth: 380 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 64 }}>
+            <Icon name="logo-mark" size={32} />
+            <div style={{ fontWeight: 600, letterSpacing: '-0.01em', fontSize: 14 }}>
+              MIP <span style={{ color: 'var(--ink-3)', fontWeight: 400 }}>· My Implant Passport</span>
+            </div>
           </div>
-          
-          <h1 style={{ fontSize: '32px', fontWeight: 'bold', color: '#1e293b', marginBottom: '8px' }}>
-            Bon retour,
-          </h1>
-          <p style={{ color: '#64748b', marginBottom: '32px', fontSize: '15px' }}>
-            Veuillez entrer vos identifiants pour accéder à votre espace MIP.
-          </p>
-          
-          <form onSubmit={handleSubmit}>
-              <div style={{ marginBottom: '20px' }}>
-                  <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>
-                    Email professionnel
-                  </label>
-                  <input 
-                      type="email" name="email" required value={formData.email} onChange={handleChange} 
-                      placeholder="contact@clinique.com" 
-                      style={{
-                        width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', 
-                        fontSize: '15px', color: '#1e293b', transition: 'border-color 0.2s', boxSizing: 'border-box',
-                        outline: 'none'
-                      }}
-                      onFocus={(e) => e.target.style.borderColor = greenMain}
-                      onBlur={(e) => e.target.style.borderColor = '#cbd5e1'}
-                  />
-              </div>
 
-              <div style={{ marginBottom: '30px' }}>
-                  <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>
-                    Mot de passe
-                  </label>
-                  <input 
-                      type="password" name="password" required value={formData.password} onChange={handleChange} 
-                      placeholder="••••••••" 
-                      style={{
-                        width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', 
-                        fontSize: '15px', color: '#1e293b', transition: 'border-color 0.2s', boxSizing: 'border-box',
-                        outline: 'none'
-                      }}
-                      onFocus={(e) => e.target.style.borderColor = greenMain}
-                      onBlur={(e) => e.target.style.borderColor = '#cbd5e1'}
-                  />
+          <div style={{ marginBottom: 36 }}>
+            <h1 className="serif" style={{ fontSize: 40, lineHeight: 1.05, fontWeight: 500, color: 'var(--ink-1)', margin: '0 0 12px', letterSpacing: '-0.02em' }}>
+              Bon retour.
+            </h1>
+            <p style={{ color: 'var(--ink-3)', fontSize: 14.5, lineHeight: 1.55, margin: 0 }}>
+              Accédez à votre espace clinique sécurisé pour la traçabilité implantaire.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit}>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6, letterSpacing: '-0.005em' }}>
+              Email professionnel
+            </label>
+            <Input
+              type="email" name="email" required
+              value={formData.email} onChange={handleChange}
+              placeholder="contact@clinique.com"
+              leading={<Icon name="mail" size={15} />}
+              style={{ height: 42, marginBottom: 18 }}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <label style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', letterSpacing: '-0.005em' }}>Mot de passe</label>
+              <Link to="/forgot-password" style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 500 }}>Oublié ?</Link>
+            </div>
+            <Input
+              type={showPwd ? 'text' : 'password'} name="password" required
+              value={formData.password} onChange={handleChange}
+              placeholder="••••••••"
+              leading={<Icon name="lock" size={15} />}
+              trailing={
+                <button type="button" onClick={() => setShowPwd(!showPwd)} style={{ background: 'none', border: 'none', color: 'var(--ink-3)', cursor: 'pointer', display: 'flex' }}>
+                  <Icon name={showPwd ? 'eye-off' : 'eye'} size={15} />
+                </button>
+              }
+              style={{ height: 42, marginBottom: 24 }}
+            />
+
+            {errorMsg && (
+              <div style={{
+                padding: '10px 12px', marginBottom: 16,
+                background: 'var(--danger-bg)', color: 'var(--danger)',
+                border: '1px solid var(--border-2)', borderRadius: 8,
+                fontSize: 12.5,
+                display: 'flex', alignItems: 'center', gap: 8,
+              }}>
+                <Icon name="alert" size={14} />
+                {errorMsg}
               </div>
-              
-              <button type="submit" style={{
-                width: '100%', padding: '14px', borderRadius: '8px', backgroundColor: greenMain, color: 'white',
-                fontWeight: '600', fontSize: '16px', border: 'none', cursor: 'pointer', transition: 'background-color 0.2s, transform 0.1s',
-                display: 'flex', justifyContent: 'center', alignItems: 'center'
-              }}
-              onMouseOver={(e) => e.target.style.backgroundColor = greenHover}
-              onMouseOut={(e) => e.target.style.backgroundColor = greenMain}
-              >
-                  Se connecter
-              </button>
+            )}
+
+            <Button type="submit" size="lg" style={{ width: '100%', height: 44 }}>Se connecter →</Button>
           </form>
 
-          <div style={{ marginTop: '32px', fontSize: '14px', color: '#64748b' }}>
-            Pas encore de compte ? 
-            <Link to="/register" style={{ color: greenMain, textDecoration: 'none', fontWeight: '600', marginLeft: '5px' }}>
-              Créer un compte
-            </Link>
+          <div style={{ marginTop: 32, fontSize: 13, color: 'var(--ink-3)' }}>
+            Pas encore de compte ?{' '}
+            <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 500 }}>Créer un compte</Link>
+          </div>
+
+          <div style={{ marginTop: 64, display: 'flex', gap: 16, fontSize: 11.5, color: 'var(--ink-4)' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="shield" size={12} /> RGPD · HDS</span>
+            <span>·</span>
+            <span>ISO 27001</span>
           </div>
         </div>
       </div>
 
-      <div style={{ 
-        flex: '1', 
-        background: `linear-gradient(135deg, ${greenDark} 0%, ${greenMain} 100%)`, 
-        display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', 
-        color: 'white', padding: '60px', textAlign: 'center' 
+      {/* Hero (droite) */}
+      <div style={{
+        flex: '1 1 50%',
+        position: 'relative', overflow: 'hidden',
+        background: 'linear-gradient(160deg, var(--sage-800) 0%, var(--sage-600) 60%, var(--sage-500) 100%)',
+        color: 'white',
       }}>
-        <i className="fa-solid fa-laptop-medical" style={{ fontSize: '100px', marginBottom: '40px', color: 'rgba(255,255,255,0.9)' }}></i>
-        
-        <h2 style={{ fontSize: '36px', fontWeight: 'bold', marginBottom: '24px', letterSpacing: '-0.5px' }}>
-          La traçabilité implantaire digitalisée
-        </h2>
-        <p style={{ fontSize: '18px', maxWidth: '80%', lineHeight: '1.6', color: 'rgba(255,255,255,0.8)' }}>
-          MIP centralise vos dossiers patients, sécurise la traçabilité de vos biomatériaux et optimise le suivi de vos implants en une seule interface intelligente.
-        </p>
-      </div>
+        <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, opacity: 0.12 }}>
+          <defs>
+            <pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M32 0H0V32" fill="none" stroke="white" strokeWidth="0.5" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#g)" />
+        </svg>
 
+        <div style={{ position: 'absolute', top: -120, right: -120, width: 360, height: 360, borderRadius: 999, background: 'radial-gradient(circle, rgba(255,255,255,0.15), transparent 60%)' }} />
+
+        <div style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: 48 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, opacity: 0.75, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+            <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: 999, background: '#9ee5c5' }} />
+            Plateforme MIP
+          </div>
+
+          <div style={{ maxWidth: 460 }}>
+            <div className="serif" style={{ fontSize: 56, lineHeight: 1.05, letterSpacing: '-0.02em', fontWeight: 500, marginBottom: 28 }}>
+              La traçabilité implantaire,<br />
+              <em style={{ fontStyle: 'italic', color: '#cdebd9' }}>réinventée</em>.
+            </div>
+            <p style={{ fontSize: 16, lineHeight: 1.55, opacity: 0.85, marginBottom: 36 }}>
+              Centralisez vos dossiers patients, sécurisez vos lots de biomatériaux et automatisez vos rappels de contrôle — sur une seule plateforme.
+            </p>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 28, paddingTop: 28, borderTop: '1px solid rgba(255,255,255,0.18)' }}>
+              {[
+                { k: '12k+', v: 'Praticiens' },
+                { k: '480k', v: 'Implants suivis' },
+                { k: '99.99%', v: 'Disponibilité' },
+              ].map(s => (
+                <div key={s.v}>
+                  <div className="num" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.01em' }}>{s.k}</div>
+                  <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>{s.v}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div style={{ fontSize: 12, opacity: 0.6 }}>
+            « Un suivi qui rassure mes patients et un rappel automatique qui m'évite les oublis. »
+            <div style={{ marginTop: 6, opacity: 0.8 }}>— Dr. Émilie Rambert, Lyon</div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

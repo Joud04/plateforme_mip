@@ -1,80 +1,146 @@
-import React, { useState, useEffect } from 'react';
-import Header from '../components/Header';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, useToast } from '../components/primitives';
 
-export default function Settings() {
-    const navigate = useNavigate();
-    const [theme, setTheme] = useState(localStorage.getItem('app-theme') || 'light');
-    const [emailNotifs, setEmailNotifs] = useState(true);
-    const [stockAlerts, setStockAlerts] = useState(true);
+export default function Settings({ onOpenCmdK }) {
+  const navigate = useNavigate();
+  const { push } = useToast();
+  const [theme, setTheme] = useState(localStorage.getItem('app-theme') || 'light');
+  const [density, setDensity] = useState(localStorage.getItem('app-density') || 'normal');
+  const [emailNotifs, setEmailNotifs] = useState(true);
+  const [stockAlerts, setStockAlerts] = useState(true);
 
-    const toggleTheme = () => {
-        const newTheme = theme === 'light' ? 'dark' : 'light';
-        setTheme(newTheme);
-        localStorage.setItem('app-theme', newTheme);
-        document.body.className = newTheme + "-theme";
-    };
+  const applyTheme = (next) => {
+    setTheme(next);
+    localStorage.setItem('app-theme', next);
+    document.documentElement.dataset.theme = next;
+  };
 
-    return (
-        <div style={{ padding: '30px', animation: 'fadeIn 0.3s' }}>
-            <Header title="Préférences générales" />
-            
-            <button className="btn-back" onClick={() => navigate(-1)}>
-                <i className="fa-solid fa-arrow-left"></i> Retour
-            </button>
+  const applyDensity = (next) => {
+    setDensity(next);
+    localStorage.setItem('app-density', next);
+    document.documentElement.dataset.density = next;
+  };
 
-            <div className="form-container" style={{ maxWidth: '800px', margin: '20px auto', padding: '40px' }}>
-                
-                <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', marginBottom: '30px', color: '#06b6d4' }}>
-                    <i className="fa-solid fa-desktop" style={{ marginRight: '10px' }}></i>
-                    Apparence
-                </h3>
+  return (
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        title="Paramètres"
+        subtitle="Préférences d'affichage, notifications et sécurité"
+        breadcrumbs={['Compte', 'Paramètres']}
+        actions={<Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate(-1)}>Retour</Button>}
+      />
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '40px' }}>
-                    <div>
-                        <h4 style={{ margin: 0, fontSize: '16px' }}>Thème de l'application</h4>
-                        <p style={{ margin: '5px 0 0 0', fontSize: '13px', color: 'var(--text-gray)' }}>
-                            Actuellement : <strong>{theme === 'light' ? 'Mode Clair' : 'Mode Sombre'}</strong>
-                        </p>
-                    </div>
-                    <button onClick={toggleTheme} className="btn-primary" style={{ width: 'auto', backgroundColor: theme === 'light' ? '#1e293b' : '#f8fafc', color: theme === 'light' ? 'white' : '#1e293b' }}>
-                        <i className={`fa-solid ${theme === 'light' ? 'fa-moon' : 'fa-sun'}`} style={{ marginRight: '8px' }}></i>
-                        Basculer en mode {theme === 'light' ? 'Sombre' : 'Clair'}
-                    </button>
-                </div>
+      <div className="page-fade" style={{ padding: 32, maxWidth: 760, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <Card>
+          <SectionTitle icon="sliders" title="Apparence" />
 
-                <h3 style={{ borderBottom: '2px solid #e2e8f0', paddingBottom: '10px', marginBottom: '30px', color: '#10b981' }}>
-                    <i className="fa-solid fa-bell" style={{ marginRight: '10px' }}></i>
-                    Notifications
-                </h3>
+          <SettingRow
+            title="Thème de l'application"
+            subtitle={`Actuellement : ${theme === 'light' ? 'Clair' : 'Sombre'}`}
+            control={
+              <div style={{ display: 'flex', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8 }}>
+                {[{ k: 'light', label: 'Clair' }, { k: 'dark', label: 'Sombre' }].map((opt) => (
+                  <button key={opt.k} onClick={() => applyTheme(opt.k)} style={{
+                    padding: '6px 12px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                    background: theme === opt.k ? 'var(--surface)' : 'transparent',
+                    color: theme === opt.k ? 'var(--ink-1)' : 'var(--ink-2)',
+                    fontSize: 12.5, fontWeight: theme === opt.k ? 500 : 400,
+                    boxShadow: theme === opt.k ? 'var(--shadow-1)' : 'none',
+                    display: 'inline-flex', alignItems: 'center', gap: 6,
+                  }}>
+                    <Icon name={opt.k === 'light' ? 'sun' : 'moon'} size={13} />
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '15px 0', borderBottom: '1px solid #e2e8f0' }}>
-                    <div>
-                        <h4 style={{ margin: 0, fontSize: '15px' }}>Alertes de Stock Critique</h4>
-                        <p style={{ margin: '5px 0 0 0', fontSize: '13px', color: 'var(--text-gray)' }}>Recevoir une notification lorsque le stock d'un biomatériau passe sous la barre des 5 unités.</p>
-                    </div>
-                    <input 
-                        type="checkbox" 
-                        checked={stockAlerts} 
-                        onChange={() => setStockAlerts(!stockAlerts)} 
-                        style={{ transform: 'scale(1.5)', cursor: 'pointer', accentColor: '#10b981' }} 
-                    />
-                </div>
+          <SettingRow
+            title="Densité"
+            subtitle="Espace entre les éléments d'interface"
+            control={
+              <div style={{ display: 'flex', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8 }}>
+                {[{ k: 'compact', label: 'Compact' }, { k: 'normal', label: 'Équilibré' }, { k: 'cozy', label: 'Aéré' }].map((opt) => (
+                  <button key={opt.k} onClick={() => applyDensity(opt.k)} style={{
+                    padding: '6px 12px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                    background: density === opt.k ? 'var(--surface)' : 'transparent',
+                    color: density === opt.k ? 'var(--ink-1)' : 'var(--ink-2)',
+                    fontSize: 12.5, fontWeight: density === opt.k ? 500 : 400,
+                    boxShadow: density === opt.k ? 'var(--shadow-1)' : 'none',
+                  }}>{opt.label}</button>
+                ))}
+              </div>
+            }
+          />
+        </Card>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '15px 0' }}>
-                    <div>
-                        <h4 style={{ margin: 0, fontSize: '15px' }}>Résumé hebdomadaire par e-mail</h4>
-                        <p style={{ margin: '5px 0 0 0', fontSize: '13px', color: 'var(--text-gray)' }}>Recevoir un e-mail tous les lundis avec le résumé de vos implants posés.</p>
-                    </div>
-                    <input 
-                        type="checkbox" 
-                        checked={emailNotifs} 
-                        onChange={() => setEmailNotifs(!emailNotifs)} 
-                        style={{ transform: 'scale(1.5)', cursor: 'pointer', accentColor: '#10b981' }} 
-                    />
-                </div>
+        <Card>
+          <SectionTitle icon="bell" title="Notifications" />
 
-            </div>
+          <SettingRow
+            title="Alertes de stock critique"
+            subtitle="Recevoir une notification lorsque le stock d'un biomatériau passe sous 5 unités."
+            control={<Toggle checked={stockAlerts} onChange={() => setStockAlerts(!stockAlerts)} />}
+          />
+
+          <SettingRow
+            title="Résumé hebdomadaire par e-mail"
+            subtitle="Recevoir un e-mail tous les lundis avec le résumé de vos implants posés."
+            control={<Toggle checked={emailNotifs} onChange={() => setEmailNotifs(!emailNotifs)} />}
+            last
+          />
+        </Card>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <Button leading={<Icon name="check" size={14} />} onClick={() => push('Préférences enregistrées', { tone: 'success' })}>Enregistrer les préférences</Button>
         </div>
-    );
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ icon, title }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 18, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
+      <Icon name={icon} size={14} stroke="var(--accent)" />
+      <span style={{ fontSize: 12, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>{title}</span>
+    </div>
+  );
+}
+
+function SettingRow({ title, subtitle, control, last }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, padding: '16px 0', borderBottom: last ? 'none' : '1px solid var(--border)' }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink-1)' }}>{title}</div>
+        <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 2 }}>{subtitle}</div>
+      </div>
+      {control}
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange }) {
+  return (
+    <button type="button" onClick={onChange} style={{
+      width: 38, height: 22, borderRadius: 999,
+      background: checked ? 'var(--accent)' : 'var(--surface-3)',
+      border: '1px solid ' + (checked ? 'var(--accent)' : 'var(--border-2)'),
+      position: 'relative', cursor: 'pointer',
+      transition: 'background .15s, border-color .15s',
+    }}>
+      <span style={{
+        position: 'absolute', top: 1, left: checked ? 17 : 1,
+        width: 18, height: 18, borderRadius: 999,
+        background: 'var(--surface)',
+        boxShadow: 'var(--shadow-1)',
+        transition: 'left .15s',
+      }} />
+    </button>
+  );
 }

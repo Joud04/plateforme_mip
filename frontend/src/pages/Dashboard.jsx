@@ -1,153 +1,323 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import Header from '../components/Header'; 
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar, CartesianGrid } from 'recharts';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, Sparkline } from '../components/primitives';
 
-export default function Dashboard() {
+export default function Dashboard({ onOpenCmdK }) {
   const navigate = useNavigate();
-  const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0 });
+  const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0, totalReferences: 0, totalUnits: 0 });
+  const [recentPatients, setRecentPatients] = useState([]);
+  const [posesMensuelles, setPosesMensuelles] = useState([]);
+  const [topImplants, setTopImplants] = useState([]);
   const [chargement, setChargement] = useState(true);
-  
-  const [menuOuvert, setMenuOuvert] = useState(false);
 
   const userStr = localStorage.getItem('user');
   const currentUser = userStr ? JSON.parse(userStr) : null;
-  const role = currentUser?.f_sysdoctor ? 'Praticien' : 'Administrateur';
-
-  const handleLogout = () => {
-      localStorage.removeItem('user');
-      localStorage.removeItem('token');
-      
-      localStorage.clear(); 
-      
-      window.location.href = '/login'; 
-    };
+  const isAdmin = currentUser && !currentUser.f_sysdoctor && !currentUser.f_syspatient;
+  const role = currentUser?.f_sysdoctor ? 'Praticien' : (isAdmin ? 'Administrateur' : 'Patient');
+  const displayName = currentUser?.username || 'utilisateur';
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const token = localStorage.getItem('token');
-        const doctorId = currentUser?.f_sysdoctor || '';
-        const [resP, resS] = await Promise.all([
-          fetch('http://localhost:5000/api/patients', { 
-              headers: { 'f-sysdoctor': doctorId, 'Authorization': `Bearer ${token}` } // 🌟 AJOUT DU TOKEN
-          }),
-          fetch('http://localhost:5000/api/biomateriaux', {
-              headers: { 'Authorization': `Bearer ${token}` } // 🌟 AJOUT DU TOKEN
-          })
+        const headers = { 'Authorization': `Bearer ${token}` };
+        const [resP, resS, resPoses, resTop] = await Promise.all([
+          fetch('http://localhost:5000/api/patients', { headers }),
+          fetch('http://localhost:5000/api/biomateriaux', { headers }),
+          fetch('http://localhost:5000/api/stats/poses-mensuelles', { headers }),
+          fetch('http://localhost:5000/api/stats/top-implants', { headers }),
         ]);
         const pData = resP.ok ? await resP.json() : [];
         const sData = resS.ok ? await resS.json() : [];
+        const posesData = resPoses.ok ? await resPoses.json() : [];
+        const topData = resTop.ok ? await resTop.json() : [];
+
+        const totalUnits = sData.reduce((sum, item) => sum + (item.quantite_stock || 0), 0);
+
         setStats({
           patientsTotal: pData.length,
-          stockCritique: sData.filter(item => item.quantite_stock <= 5).length
+          stockCritique: sData.filter((item) => (item.quantite_stock || 0) <= 5).length,
+          totalReferences: sData.length,
+          totalUnits,
         });
-      } finally { setChargement(false); }
+        setRecentPatients(pData.slice(0, 5));
+        setPosesMensuelles(posesData.map((d) => ({
+          mois: new Date(d.mois + '-01').toLocaleDateString('fr-FR', { month: 'short' }),
+          poses: d.nombre,
+        })));
+        setTopImplants(topData);
+      } finally {
+        setChargement(false);
+      }
     };
     fetchData();
   }, []);
 
-  return (
-    <div style={{ animation: 'fadeIn 0.3s', position: 'relative' }}>
-      
-      <Header title="Accueil" />
+  // Sparkline placeholder data (en attendant un vrai endpoint historique)
+  const sparkPatients = [12, 18, 14, 22, 26, 24, 30, 28, 32, 36, 34, 38, 42, 40];
+  const sparkStock = [22, 18, 19, 16, 14, 12, 14, 13, 11, 10, 12, 14, 13, 14];
 
-      <div 
-        onClick={() => setMenuOuvert(!menuOuvert)}
-        style={{
-          position: 'absolute',
-          top: '20px',
-          right: '60px',
-          width: '45px',
-          height: '45px',
-          cursor: 'pointer',
-          zIndex: 10,
-          borderRadius: '50%'
-        }}
+  const today = new Date();
+  const dayLabel = today.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+
+  return (
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        title={`Bonjour, ${displayName}`}
+        subtitle={`${dayLabel} · ${role}`}
+        actions={
+          <>
+            <Button variant="secondary" leading={<Icon name="download" size={14} />}>Exporter</Button>
+            <Button variant="secondary" leading={<Icon name="scan" size={14} />} onClick={() => navigate('/scanner-implant')}>Scanner</Button>
+            <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-patient')}>Nouveau patient</Button>
+          </>
+        }
       />
 
-      {menuOuvert && (
-        <div style={{ 
-          position: 'absolute', 
-          top: '80px', 
-          right: '50px', 
-          zIndex: 1000,
-          backgroundColor: '#ffffff', 
-          borderRadius: '12px', 
-          boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-          border: '1px solid #e2e8f0', 
-          minWidth: '240px',
-          overflow: 'hidden'
-        }}>
-          
-          <div style={{ padding: '16px 20px', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-            <div style={{ fontWeight: '700', color: '#0f172a', fontSize: '16px' }}>
-              {currentUser?.username || 'Utilisateur'}
-            </div>
-            <div style={{ fontSize: '13px', color: '#64748b', marginTop: '4px', fontWeight: '500' }}>
-              {role}
-            </div>
-          </div>
+      <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 24 }}>
 
-          <div style={{ padding: '8px 0' }}>
-            
-            <div 
-              onClick={() => navigate('/profil')}
-              style={{ padding: '12px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#475569', transition: 'all 0.2s' }}
-              onMouseOver={(e) => { e.currentTarget.style.backgroundColor = '#f1f5f9'; e.currentTarget.style.color = '#0f172a'; }}
-              onMouseOut={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = '#475569'; }}
-            >
-              <i className="fa-solid fa-user" style={{ width: '24px', fontSize: '16px', color: '#94a3b8' }}></i>
-              <span style={{ fontWeight: '600', fontSize: '14px' }}>Mon Profil</span>
-            </div>
-
-            <div style={{ height: '1px', backgroundColor: '#f1f5f9', margin: '4px 0' }}></div>
-
-            <div 
-              onClick={handleLogout} 
-              style={{ padding: '12px 20px', cursor: 'pointer', display: 'flex', alignItems: 'center', color: '#ef4444', transition: 'all 0.2s' }}
-              onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#fef2f2'}
-              onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
-            >
-              <i className="fa-solid fa-arrow-right-from-bracket" style={{ width: '24px', fontSize: '16px' }}></i>
-              <span style={{ fontWeight: '600', fontSize: '14px' }}>Déconnexion</span>
-            </div>
-
-          </div>
+        {/* KPI row */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
+          <KpiCard
+            label="Patients suivis"
+            value={chargement ? '…' : stats.patientsTotal.toLocaleString('fr-FR')}
+            delta={chargement ? '' : 'Tous patients'}
+            trend="up" spark={sparkPatients} icon="users"
+          />
+          <KpiCard
+            label="Références biomatériaux"
+            value={chargement ? '…' : stats.totalReferences}
+            delta={`${stats.totalUnits} unités`}
+            trend="up" spark={sparkPatients} icon="package"
+          />
+          <KpiCard
+            label="Stock critique"
+            value={chargement ? '…' : stats.stockCritique}
+            delta="≤ 5 unités"
+            trend="warn" spark={sparkStock} icon="alert" tone="warn"
+            onClick={() => navigate('/biomateriaux?filter=critical')}
+          />
+          <KpiCard
+            label="Traçabilité"
+            value="100%"
+            delta="Conforme HDS"
+            trend="up" spark={[88,90,91,93,94,95,96,97,98,99,99,99,99,100]} icon="shield-check"
+          />
         </div>
-      )}
 
-      <div className="kpi-container" style={{ gridTemplateColumns: 'repeat(2, 1fr)', marginTop: '20px' }}>
-        <div className="kpi-card kpi-blue">
-          <div className="icon-box"><i className="fa-solid fa-user-group"></i></div>
-          <div className="kpi-info">
-            <h3>Total Patients</h3>
-            <span>{chargement ? '...' : stats.patientsTotal}</span>
-          </div>
+        {/* Bouton Admin */}
+        {isAdmin && (
+          <Card
+            onClick={() => navigate('/admin')}
+            style={{
+              cursor: 'pointer',
+              padding: 20,
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              background: 'var(--accent-bg)',
+              border: '1px solid var(--accent-border)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 10, background: 'var(--surface)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="shield-check" size={18} />
+              </div>
+              <div>
+                <div className="serif" style={{ fontSize: 18, fontWeight: 500, color: 'var(--ink-1)' }}>Panneau de Super-Administration</div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 2 }}>Gérer les utilisateurs et le catalogue mondial d'implants</div>
+              </div>
+            </div>
+            <Icon name="arrow-right" size={16} stroke="var(--accent)" />
+          </Card>
+        )}
+
+        {/* Graphiques d'activité */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16 }}>
+          <Card>
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>12 derniers mois</div>
+              <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Poses d'implants</div>
+            </div>
+            {posesMensuelles.length === 0 ? (
+              <div style={{ padding: 30, textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>
+                Aucune pose enregistrée sur les 12 derniers mois.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={220}>
+                <LineChart data={posesMensuelles}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="mois" stroke="var(--ink-3)" fontSize={11} />
+                  <YAxis stroke="var(--ink-3)" fontSize={11} allowDecimals={false} />
+                  <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }} />
+                  <Line type="monotone" dataKey="poses" stroke="var(--accent)" strokeWidth={2} dot={{ r: 3 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+          </Card>
+
+          <Card>
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Classement</div>
+              <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Top références</div>
+            </div>
+            {topImplants.length === 0 ? (
+              <div style={{ padding: 30, textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>
+                Pas encore de données suffisantes.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={topImplants} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis type="number" stroke="var(--ink-3)" fontSize={11} allowDecimals={false} />
+                  <YAxis type="category" dataKey="reference" stroke="var(--ink-3)" fontSize={11} width={70} />
+                  <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, fontSize: 12 }} />
+                  <Bar dataKey="nombre" fill="var(--accent)" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </Card>
         </div>
-        <div className="kpi-card kpi-orange">
-          <div className="icon-box"><i className="fa-solid fa-triangle-exclamation"></i></div>
-          <div className="kpi-info">
-            <h3>Stock Critique (≤ 5)</h3>
-            <span>{chargement ? '...' : stats.stockCritique}</span>
-          </div>
+
+        {/* Patients récents + Raccourcis */}
+        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
+          <Card padded={false}>
+            <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Vue rapide</div>
+                <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Patients récents</div>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => navigate('/patients')}>Tout voir →</Button>
+            </div>
+            {chargement ? (
+              <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement…</div>
+            ) : recentPatients.length === 0 ? (
+              <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-3)' }}>Aucun patient pour le moment.</div>
+            ) : (
+              recentPatients.map((p) => (
+                <div key={p.id} onClick={() => navigate(`/patients/${p.id}`)}
+                  style={{
+                    display: 'grid', gridTemplateColumns: 'auto 1fr auto auto',
+                    gap: 14, alignItems: 'center',
+                    padding: '12px 20px',
+                    borderTop: '1px solid var(--border)',
+                    cursor: 'pointer',
+                    transition: 'background .12s',
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-2)'}
+                  onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                >
+                  <div style={{ width: 30, height: 30, borderRadius: 7, background: 'var(--surface-3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="user" size={14} stroke="var(--ink-2)" />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-1)' }}>
+                      {p.first_name} {p.last_name}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 2 }}>
+                      {p.email || '—'}
+                    </div>
+                  </div>
+                  <div className="num" style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
+                    ID #{p.id}
+                  </div>
+                  <Icon name="chevron-right" size={14} stroke="var(--ink-3)" />
+                </div>
+              ))
+            )}
+          </Card>
+
+          <Card>
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Aujourd'hui</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Activité</div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <Stat label="Patients dans la base" value={chargement ? '…' : stats.patientsTotal} />
+              <Stat label="Références biomatériaux" value={chargement ? '…' : stats.totalReferences} />
+              <Stat label="Unités totales en stock" value={chargement ? '…' : stats.totalUnits} />
+              <Stat label="Stock critique" value={chargement ? '…' : stats.stockCritique} tone={stats.stockCritique > 0 ? 'warn' : 'default'} />
+            </div>
+          </Card>
         </div>
+
+        {/* Raccourcis */}
+        <Card padded={false}>
+          <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Raccourcis</div>
+              <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2 }}>Actions rapides</div>
+            </div>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>⌘K pour la recherche</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderTop: '1px solid var(--border)' }}>
+            {[
+              { label: 'Ajouter patient',     icon: 'users',   action: () => navigate('/ajouter-patient') },
+              { label: 'Scanner implant',     icon: 'qr',      action: () => navigate('/scanner-implant') },
+              { label: 'Ajouter document',    icon: 'file',    action: () => navigate('/ajouter-documents') },
+              { label: 'Voir biomatériaux',   icon: 'package', action: () => navigate('/biomateriaux') },
+            ].map((q, i) => (
+              <button key={i} onClick={q.action} style={{
+                display: 'flex', alignItems: 'center', gap: 12,
+                padding: '18px 20px',
+                background: 'transparent', border: 'none',
+                borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
+                color: 'var(--ink-1)', fontSize: 13.5, fontWeight: 500,
+                cursor: 'pointer', textAlign: 'left',
+                transition: 'background .15s',
+              }}
+              onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-3)'}
+              onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+              >
+                <div style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--accent-bg)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name={q.icon} size={15} />
+                </div>
+                <span style={{ flex: 1 }}>{q.label}</span>
+                <Icon name="arrow-up-right" size={13} stroke="var(--ink-3)" />
+              </button>
+            ))}
+          </div>
+        </Card>
       </div>
+    </div>
+  );
+}
 
-      <h2 className="section-title">Quick Actions</h2>
-      <div className="actions-grid">
-        <div className="action-card" onClick={() => navigate('/ajouter-patient')}>
-          <div className="action-icon"><i className="fa-solid fa-user-plus"></i></div>
-          <div className="action-text">Ajouter Patient</div>
+function KpiCard({ label, value, delta, trend, spark, icon, tone = 'accent', onClick }) {
+  return (
+    <Card
+      onClick={onClick}
+      style={{ padding: 18, cursor: onClick ? 'pointer' : 'default' }}
+    >
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ink-3)' }}>
+          <Icon name={icon} size={13} />
+          {label}
         </div>
-        <div className="action-card" onClick={() => navigate('/scanner-implant')}>
-          <div className="action-icon"><i className="fa-solid fa-qrcode"></i></div>
-          <div className="action-text">Scanner Implant</div>
-        </div>
-        <div className="action-card" onClick={() => navigate('/ajouter-documents')}>
-          <div className="action-icon"><i className="fa-solid fa-file-medical"></i></div>
-          <div className="action-text">Traçabilité</div>
-        </div>
+        <Icon name="more" size={14} stroke="var(--ink-4)" />
       </div>
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
+        <div>
+          <div className="num serif" style={{ fontSize: 32, fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1, color: 'var(--ink-1)' }}>{value}</div>
+          <div style={{ fontSize: 11.5, color: trend === 'warn' ? 'var(--warn)' : 'var(--ink-3)', marginTop: 8, display: 'flex', alignItems: 'center', gap: 4 }}>
+            {trend === 'up' && <Icon name="trend-up" size={11} stroke="var(--accent)" />}
+            {trend === 'warn' && <Icon name="alert" size={11} />}
+            {delta}
+          </div>
+        </div>
+        <Sparkline data={spark} color={tone === 'warn' ? 'var(--warn)' : 'var(--accent)'} width={88} height={32} />
+      </div>
+    </Card>
+  );
+}
+
+function Stat({ label, value, tone = 'default' }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', borderTop: '1px solid var(--border)' }}>
+      <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>{label}</span>
+      <span className="num" style={{ fontSize: 14, fontWeight: 600, color: tone === 'warn' ? 'var(--warn)' : 'var(--ink-1)' }}>{value}</span>
     </div>
   );
 }

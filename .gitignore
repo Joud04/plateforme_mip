@@ -25,3 +25,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Claude Code — settings personnels (les skills et CLAUDE.md sont commités)
+.claude/settings.local.json
+# .mcp.json contient le mot de passe MySQL — utiliser .mcp.json.example comme template
+.mcp.json
+
+# Uploads patients — ne pas commiter les PDF
+backend/uploads/*
+!backend/uploads/.gitkeep

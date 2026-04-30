@@ -1,18 +1,22 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import logoMIP from '../assets/logo.jpg'; 
+import Icon from '../components/Icon';
+import { Button, Input, useToast } from '../components/primitives';
 
 export default function Register() {
   const navigate = useNavigate();
-  
+  const { push } = useToast();
+  const [errorMsg, setErrorMsg] = useState('');
+
   const [formData, setFormData] = useState({
     username: '',
     email: '',
     password: '',
     role: 'docteur',
-    civility: '1', 
+    civility: '1',
     medical_assoc_number: '',
-    f_country: '1' 
+    f_country: '1',
+    activation_code: '',
   });
 
   const handleChange = (e) => {
@@ -22,120 +26,182 @@ export default function Register() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMsg('');
     try {
       const reponse = await fetch('http://localhost:5000/api/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(formData),
       });
-
       const data = await reponse.json();
 
       if (reponse.ok) {
-        alert('Compte créé avec succès ! Vous pouvez maintenant vous connecter.');
-        navigate('/login'); 
+        push('Compte créé avec succès', { tone: 'success' });
+        navigate('/login');
       } else {
-        alert(`Erreur : ${data.message}`);
+        setErrorMsg(data.message || 'Erreur lors de la création du compte.');
       }
     } catch (erreur) {
-      console.error("Erreur de connexion :", erreur);
-      alert('Impossible de contacter le serveur.');
+      console.error('Erreur de connexion :', erreur);
+      setErrorMsg('Impossible de contacter le serveur.');
     }
   };
 
-  const greenMain = '#10b981'; 
-  const greenHover = '#059669'; 
-  const greenDark = '#064e3b';
+  const selectStyle = {
+    width: '100%', padding: '10px 12px',
+    background: 'var(--surface)', color: 'var(--ink-1)',
+    border: '1px solid var(--border-2)', borderRadius: 8,
+    fontSize: 13, outline: 'none', cursor: 'pointer',
+  };
 
-return (
-    <div style={{ display: 'flex', height: '100vh', width: '100vw', margin: 0, padding: 0, fontFamily: '"Segoe UI", Tahoma, Geneva, Verdana, sans-serif', overflow: 'hidden' }}>
-      
-      <div style={{ flex: '1', height: '100vh', overflowY: 'auto', backgroundColor: '#ffffff', display: 'flex', flexDirection: 'column' }}>
+  const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6, letterSpacing: '-0.005em' };
 
-        <div style={{ maxWidth: '450px', width: '100%', margin: 'auto', padding: '40px' }}>
-          
-          <div style={{ marginBottom: '20px', display: 'flex', justifyContent: 'flex-start' }}>
-            <img src={logoMIP} alt="Logo MIP" style={{ height: '50px', width: 'auto', objectFit: 'contain' }} 
-                 onError={(e) => { e.target.style.display = 'none'; e.target.parentElement.innerHTML = `<span style="color: ${greenMain}; font-weight: bold; font-size: 24px;">MIP</span>`; }} />
+  return (
+    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg)' }}>
+      <div style={{ flex: '1 1 50%', overflowY: 'auto', padding: '48px 32px' }}>
+        <div style={{ maxWidth: 460, margin: '0 auto' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 40 }}>
+            <Icon name="logo-mark" size={32} />
+            <div style={{ fontWeight: 600, letterSpacing: '-0.01em', fontSize: 14 }}>
+              MIP <span style={{ color: 'var(--ink-3)', fontWeight: 400 }}>· My Implant Passport</span>
+            </div>
           </div>
-          
-          <h1 style={{ fontSize: '28px', fontWeight: 'bold', color: '#1e293b', marginBottom: '8px' }}>Création de compte</h1>
-          <p style={{ color: '#64748b', marginBottom: '24px', fontSize: '15px' }}>Rejoignez MIP pour gérer votre traçabilité implantaire.</p>
+
+          <h1 className="serif" style={{ fontSize: 36, fontWeight: 500, color: 'var(--ink-1)', margin: '0 0 10px', letterSpacing: '-0.02em' }}>
+            Création de compte
+          </h1>
+          <p style={{ color: 'var(--ink-3)', fontSize: 14, marginBottom: 32 }}>
+            Rejoignez MIP pour gérer votre traçabilité implantaire.
+          </p>
 
           <form onSubmit={handleSubmit}>
-              
-              <div style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Type de compte</label>
-                <select name="role" value={formData.role} onChange={handleChange} 
-                  style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', color: '#1e293b', backgroundColor: '#f8fafc', outline: 'none', cursor: 'pointer' }}>
-                  <option value="docteur">Praticien / Docteur</option>
-                  <option value="admin">Administrateur</option>
-                  <option value="patient">Patient</option>
-                </select>
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Type de compte</label>
+              <select name="role" value={formData.role} onChange={handleChange} style={selectStyle}>
+                <option value="docteur">Praticien / Docteur</option>
+                <option value="patient">Patient</option>
+              </select>
+            </div>
+
+            {formData.role === 'patient' && (
+              <div style={{
+                background: 'var(--accent-bg)',
+                border: '1px solid var(--accent-border)',
+                borderRadius: 'var(--radius)',
+                padding: 14, marginBottom: 18,
+              }}>
+                <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.5 }}>
+                  <Icon name="info" size={12} /> Pour activer votre espace, votre praticien vous a transmis un <strong>code d'activation unique</strong> par email.
+                </p>
+                <label style={labelStyle}>Code d'activation</label>
+                <Input
+                  name="activation_code"
+                  required
+                  value={formData.activation_code}
+                  onChange={(e) => setFormData({ ...formData, activation_code: e.target.value.toUpperCase() })}
+                  placeholder="Ex: K3M9F4P2"
+                  style={{ height: 40, fontFamily: 'var(--font-mono)', letterSpacing: 2 }}
+                  maxLength={8}
+                />
               </div>
+            )}
 
-              {formData.role === 'docteur' && (
-                <div style={{ backgroundColor: '#f1f5f9', padding: '20px', borderRadius: '8px', marginBottom: '20px', border: '1px solid #e2e8f0' }}>
-                  <p style={{ margin: '0 0 15px 0', fontSize: '13px', fontWeight: 'bold', color: '#64748b', textTransform: 'uppercase' }}>Informations Médicales</p>
-                  
-                  <div style={{ display: 'flex', gap: '15px', marginBottom: '15px' }}>
-                    <div style={{ flex: '1' }}>
-                      <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Civilité</label>
-                      <select name="civility" value={formData.civility} onChange={handleChange} style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', outline: 'none' }}>
-                        <option value="1">Dr.</option>
-                        <option value="2">Pr.</option>
-                        <option value="3">M.</option>
-                        <option value="4">Mme</option>
-                      </select>
-                    </div>
-                    <div style={{ flex: '2' }}>
-                      <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>N° d'Ordre / RPPS</label>
-                      <input type="text" name="medical_assoc_number" required value={formData.medical_assoc_number} onChange={handleChange} placeholder="Ex: 10012345678" style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', boxSizing: 'border-box', outline: 'none' }} />
-                    </div>
-                  </div>
+            {formData.role === 'docteur' && (
+              <div style={{
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius)',
+                padding: 18, marginBottom: 18,
+              }}>
+                <p style={{ margin: '0 0 14px', fontSize: 11, fontWeight: 500, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Informations médicales
+                </p>
 
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12, marginBottom: 14 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Pays d'exercice</label>
-                    <select name="f_country" value={formData.f_country} onChange={handleChange} style={{ width: '100%', padding: '10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '14px', outline: 'none' }}>
-                      <option value="1">France</option>
-                      <option value="2">Belgique</option>
-                      <option value="3">Suisse</option>
-                      <option value="4">Canada</option>
+                    <label style={labelStyle}>Civilité</label>
+                    <select name="civility" value={formData.civility} onChange={handleChange} style={selectStyle}>
+                      <option value="1">Dr.</option>
+                      <option value="2">Pr.</option>
+                      <option value="3">M.</option>
+                      <option value="4">Mme</option>
                     </select>
                   </div>
+                  <div>
+                    <label style={labelStyle}>N° d'Ordre / RPPS</label>
+                    <Input name="medical_assoc_number" required value={formData.medical_assoc_number} onChange={handleChange} placeholder="Ex: 10012345678" style={{ height: 40 }} />
+                  </div>
                 </div>
-              )}
 
-              <div style={{ marginBottom: '15px' }}>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Nom complet (ou d'utilisateur)</label>
-                <input type="text" name="username" required value={formData.username} onChange={handleChange} placeholder="Ex: Jean Dupont" style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', boxSizing: 'border-box', outline: 'none' }} />
+                <label style={labelStyle}>Pays d'exercice</label>
+                <select name="f_country" value={formData.f_country} onChange={handleChange} style={selectStyle}>
+                  <option value="1">France</option>
+                  <option value="2">Belgique</option>
+                  <option value="3">Suisse</option>
+                  <option value="4">Canada</option>
+                </select>
               </div>
+            )}
 
-              <div style={{ marginBottom: '15px' }}>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Email professionnel</label>
-                <input type="email" name="email" required value={formData.email} onChange={handleChange} placeholder="contact@clinique.com" style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', boxSizing: 'border-box', outline: 'none' }} />
-              </div>
+            <div style={{ marginBottom: 14 }}>
+              <label style={labelStyle}>Nom complet (ou d'utilisateur)</label>
+              <Input name="username" required value={formData.username} onChange={handleChange} placeholder="Ex: Jean Dupont" leading={<Icon name="user" size={15} />} style={{ height: 42 }} />
+            </div>
 
-              <div style={{ marginBottom: '25px' }}>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#475569', marginBottom: '8px' }}>Mot de passe</label>
-                <input type="password" name="password" required value={formData.password} onChange={handleChange} placeholder="••••••••" style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '15px', boxSizing: 'border-box', outline: 'none' }} />
+            <div style={{ marginBottom: 14 }}>
+              <label style={labelStyle}>Email professionnel</label>
+              <Input type="email" name="email" required value={formData.email} onChange={handleChange} placeholder="contact@clinique.com" leading={<Icon name="mail" size={15} />} style={{ height: 42 }} />
+            </div>
+
+            <div style={{ marginBottom: 22 }}>
+              <label style={labelStyle}>Mot de passe</label>
+              <Input type="password" name="password" required value={formData.password} onChange={handleChange} placeholder="••••••••" leading={<Icon name="lock" size={15} />} style={{ height: 42 }} />
+            </div>
+
+            {errorMsg && (
+              <div style={{
+                padding: '10px 12px', marginBottom: 16,
+                background: 'var(--danger-bg)', color: 'var(--danger)',
+                border: '1px solid var(--border-2)', borderRadius: 8,
+                fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 8,
+              }}>
+                <Icon name="alert" size={14} />
+                {errorMsg}
               </div>
-              
-              <button type="submit" style={{ width: '100%', padding: '14px', borderRadius: '8px', backgroundColor: greenMain, color: 'white', fontWeight: '600', fontSize: '16px', border: 'none', cursor: 'pointer', transition: 'background-color 0.2s' }}>
-                Créer le compte
-              </button>
+            )}
+
+            <Button type="submit" size="lg" style={{ width: '100%', height: 44 }}>Créer le compte</Button>
           </form>
 
-          <div style={{ marginTop: '20px', fontSize: '14px', color: '#64748b', textAlign: 'center' }}>
-            Déjà un compte ? <Link to="/login" style={{ color: greenMain, textDecoration: 'none', fontWeight: '600' }}>Se connecter</Link>
+          <div style={{ marginTop: 22, fontSize: 13, color: 'var(--ink-3)', textAlign: 'center' }}>
+            Déjà un compte ? <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 500 }}>Se connecter</Link>
           </div>
         </div>
       </div>
 
-      <div style={{ flex: '1', height: '100vh', background: `linear-gradient(135deg, ${greenDark} 0%, ${greenMain} 100%)`, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', color: 'white', padding: '60px', textAlign: 'center' }}>
-        <i className="fa-solid fa-laptop-medical" style={{ fontSize: '100px', marginBottom: '40px', color: 'rgba(255,255,255,0.9)' }}></i>
-        <h2 style={{ fontSize: '36px', fontWeight: 'bold', marginBottom: '24px', letterSpacing: '-0.5px' }}>La traçabilité implantaire digitalisée</h2>
-        <p style={{ fontSize: '18px', maxWidth: '80%', lineHeight: '1.6', color: 'rgba(255,255,255,0.8)' }}>MIP centralise vos dossiers patients, sécurise la traçabilité de vos biomatériaux et optimise le suivi de vos implants en une seule interface intelligente.</p>
+      <div style={{
+        flex: '1 1 50%',
+        position: 'relative', overflow: 'hidden',
+        background: 'linear-gradient(160deg, var(--sage-800) 0%, var(--sage-600) 60%, var(--sage-500) 100%)',
+        color: 'white',
+      }}>
+        <svg width="100%" height="100%" style={{ position: 'absolute', inset: 0, opacity: 0.12 }}>
+          <defs>
+            <pattern id="g2" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M32 0H0V32" fill="none" stroke="white" strokeWidth="0.5" />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#g2)" />
+        </svg>
+        <div style={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: 48, maxWidth: 520, margin: '0 auto' }}>
+          <div className="serif" style={{ fontSize: 48, lineHeight: 1.05, letterSpacing: '-0.02em', fontWeight: 500, marginBottom: 24 }}>
+            La traçabilité implantaire,<br />
+            <em style={{ fontStyle: 'italic', color: '#cdebd9' }}>réinventée</em>.
+          </div>
+          <p style={{ fontSize: 15, lineHeight: 1.55, opacity: 0.85 }}>
+            MIP centralise vos dossiers patients, sécurise la traçabilité de vos biomatériaux et optimise le suivi de vos implants en une seule interface intelligente.
+          </p>
+        </div>
       </div>
     </div>
   );
