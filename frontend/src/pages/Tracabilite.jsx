@@ -5,6 +5,7 @@ import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function Tracabilite({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -17,7 +18,8 @@ export default function Tracabilite({ onOpenCmdK }) {
     const fetch_ = async () => {
       try {
         const token = localStorage.getItem('token');
-        const reponse = await fetch('http://localhost:5000/api/tracabilite', {
+        const reponse = await fetch(`${API_URL}/api/tracabilite`, {
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         });
         if (reponse.ok) {
@@ -198,7 +200,7 @@ export default function Tracabilite({ onOpenCmdK }) {
                 </div>
                 <div>
                   {item.attached_doc_url ? (
-                    <a href={`http://localhost:5000${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
+                    <a href={`${API_URL}${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
                        style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
                       <Icon name="file" size={13} /> Voir
                     </a>

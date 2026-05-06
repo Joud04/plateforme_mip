@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Avatar, Input, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function Profile({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -15,7 +16,8 @@ export default function Profile({ onOpenCmdK }) {
 
   useEffect(() => {
     const token = localStorage.getItem('token');
-    fetch('http://localhost:5000/api/user/profile', {
+    fetch(`${API_URL}/api/user/profile`, {
+      credentials: 'include',
       headers: { 'Authorization': `Bearer ${token}` },
     })
       .then((res) => res.json())
@@ -28,7 +30,8 @@ export default function Profile({ onOpenCmdK }) {
     setIsSaving(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/user/profile', {
+      const res = await fetch(`${API_URL}/api/user/profile`, {
+        credentials: 'include',
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(profile),
@@ -40,7 +43,8 @@ export default function Profile({ onOpenCmdK }) {
         push('Profil mis à jour avec succès', { tone: 'success' });
         setTimeout(() => window.location.reload(), 800);
       } else {
-        push('Erreur lors de la sauvegarde', { tone: 'danger' });
+        const data = await res.json().catch(() => ({}));
+        push(data.message || 'Erreur lors de la sauvegarde', { tone: 'danger' });
       }
     } catch {
       push('Impossible de joindre le serveur', { tone: 'danger' });
@@ -102,20 +106,32 @@ export default function Profile({ onOpenCmdK }) {
 
             <SectionTitle icon="shield-check" title="Sécurité" />
 
-            <div style={{ marginBottom: 24 }}>
-              <label style={labelStyle}>Nouveau mot de passe</label>
-              <Input
-                type={showPassword ? 'text' : 'password'}
-                value={profile.password || ''}
-                onChange={(e) => setProfile({ ...profile, password: e.target.value })}
-                placeholder="•••••••• (laissez vide pour ne rien changer)"
-                leading={<Icon name="lock" size={14} />}
-                trailing={
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} style={{ background: 'none', border: 'none', color: 'var(--ink-3)', cursor: 'pointer', display: 'flex' }}>
-                    <Icon name={showPassword ? 'eye-off' : 'eye'} size={14} />
-                  </button>
-                }
-              />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 24 }}>
+              <div>
+                <label style={labelStyle}>Mot de passe actuel</label>
+                <Input
+                  type="password"
+                  value={profile.currentPassword || ''}
+                  onChange={(e) => setProfile({ ...profile, currentPassword: e.target.value })}
+                  placeholder="Requis pour changer le mot de passe"
+                  leading={<Icon name="lock" size={14} />}
+                />
+              </div>
+              <div>
+                <label style={labelStyle}>Nouveau mot de passe</label>
+                <Input
+                  type={showPassword ? 'text' : 'password'}
+                  value={profile.password || ''}
+                  onChange={(e) => setProfile({ ...profile, password: e.target.value })}
+                  placeholder="12 car. min, lettre + chiffre"
+                  leading={<Icon name="lock" size={14} />}
+                  trailing={
+                    <button type="button" onClick={() => setShowPassword(!showPassword)} style={{ background: 'none', border: 'none', color: 'var(--ink-3)', cursor: 'pointer', display: 'flex' }}>
+                      <Icon name={showPassword ? 'eye-off' : 'eye'} size={14} />
+                    </button>
+                  }
+                />
+              </div>
             </div>
 
             <SectionTitle icon="folder" title={profile.type === 'docteur' ? 'Informations professionnelles' : 'Informations personnelles'} />

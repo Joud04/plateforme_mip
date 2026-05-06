@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { Button, Input } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function Login({ onLogin }) {
   const navigate = useNavigate();
@@ -18,11 +19,9 @@ export default function Login({ onLogin }) {
     e.preventDefault();
     setErrorMsg('');
     try {
-      const reponse = await fetch('http://localhost:5000/api/login', {
-        method: 'POST',
+      const reponse = await fetch(`${API_URL}/api/login`, { credentials: 'include', method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
-      });
+        body: JSON.stringify(formData), });
       const data = await reponse.json();
 
       if (reponse.ok) {

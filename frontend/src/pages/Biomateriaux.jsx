@@ -5,6 +5,7 @@ import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, IconButton, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function Biomateriaux({ onOpenCmdK }) {
   const { push } = useToast();
@@ -18,7 +19,8 @@ export default function Biomateriaux({ onOpenCmdK }) {
     const fetchMateriaux = async () => {
       try {
         const token = localStorage.getItem('token');
-        const reponse = await fetch('http://localhost:5000/api/biomateriaux', {
+        const reponse = await fetch(`${API_URL}/api/biomateriaux`, {
+          credentials: 'include',
           headers: { 'Authorization': `Bearer ${token}` },
         });
         if (reponse.ok) {

@@ -5,6 +5,7 @@ import autoTable from 'jspdf-autotable';
 import JSZip from 'jszip';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, IconButton, useToast } from '../components/primitives';
+import { API_URL, apiLogout } from '../lib/api';
 
 const CIVILITY_LABEL = { 1: 'M.', 2: 'Pr.', 3: 'Mme', 4: 'Dr.' };
 
@@ -29,9 +30,9 @@ export default function PatientPortal() {
         const headers = { 'Authorization': `Bearer ${token}` };
 
         const [resTrac, resProfile, resArt] = await Promise.all([
-          fetch('http://localhost:5000/api/tracabilite', { headers }),
-          fetch('http://localhost:5000/api/user/profile', { headers }),
-          fetch('http://localhost:5000/api/articles', { headers }),
+          fetch(`${API_URL}/api/tracabilite`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/user/profile`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/articles`, { credentials: 'include', headers }),
         ]);
 
         if (resTrac.ok) setMesImplants(await resTrac.json());
@@ -53,9 +54,8 @@ export default function PatientPortal() {
 
   const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
-  const handleLogout = () => {
-    localStorage.removeItem('user');
-    localStorage.removeItem('token');
+  const handleLogout = async () => {
+    await apiLogout();
     localStorage.clear();
     window.location.href = '/login';
   };
@@ -75,7 +75,7 @@ export default function PatientPortal() {
       const token = localStorage.getItem('token');
       const zip = new JSZip();
       for (const url of selectionDocs) {
-        const res = await fetch(`http://localhost:5000${url}?token=${token}`);
+        const res = await fetch(`${API_URL}${url}?token=${token}`, { credentials: 'include' });
         if (!res.ok) continue;
         const blob = await res.blob();
         zip.file(url.split('/').pop() || 'document', blob);
@@ -327,7 +327,7 @@ export default function PatientPortal() {
                   <div>{failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}</div>
                   <div>
                     {item.attached_doc_url ? (
-                      <a href={`http://localhost:5000${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
+                      <a href={`${API_URL}${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
                          style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
                         <Icon name="file" size={13} /> Voir
                       </a>
@@ -381,7 +381,7 @@ export default function PatientPortal() {
                         {formatDate(d.date_treatment)} · Lot {d.batch_number || '—'}
                       </div>
                     </div>
-                    <a href={`http://localhost:5000${url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
+                    <a href={`${API_URL}${url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
                        style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
                       <Icon name="download" size={13} /> Télécharger
                     </a>

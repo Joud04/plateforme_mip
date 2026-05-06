@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 const TYPES = [
   { k: 'bug',      label: 'Signaler un bug',     icon: 'alert' },
@@ -31,7 +32,8 @@ export default function Feedback({ onOpenCmdK }) {
   const charger = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/tickets/me', {
+      const res = await fetch(`${API_URL}/api/tickets/me`, {
+        credentials: 'include',
         headers: { 'Authorization': `Bearer ${token}` },
       });
       if (res.ok) setTickets(await res.json());
@@ -53,7 +55,8 @@ export default function Feedback({ onOpenCmdK }) {
     setEnvoiEnCours(true);
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/tickets', {
+      const res = await fetch(`${API_URL}/api/tickets`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ type, subject, message }),

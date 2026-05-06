@@ -3,12 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function AjouterDocuments({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
   const [patients, setPatients] = useState([]);
-  const [formData, setFormData] = useState({ id_patient: '', type_document: 'Certificat de Lot' });
+  const [poses, setPoses] = useState([]);
+  const [posesLoading, setPosesLoading] = useState(false);
+  const [formData, setFormData] = useState({ id_patient: '', pose_id: '', type_document: 'Certificat de Lot' });
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -16,7 +19,8 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     const fetchPatients = async () => {
       try {
         const token = localStorage.getItem('token');
-        const res = await fetch('http://localhost:5000/api/patients', {
+        const res = await fetch(`${API_URL}/api/patients`, {
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         });
         if (res.ok) setPatients(await res.json());
@@ -27,10 +31,39 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     fetchPatients();
   }, []);
 
+  // Charge les poses du patient sélectionné — exclut les anciennes lignes "Doc importé"
+  useEffect(() => {
+    if (!formData.id_patient) {
+      setPoses([]);
+      return;
+    }
+    const fetchPoses = async () => {
+      setPosesLoading(true);
+      try {
+        const token = localStorage.getItem('token');
+        const res = await fetch(`${API_URL}/api/patients/${formData.id_patient}`, {
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const vraiePoses = (data.implants || []).filter(p => p.comment !== 'Doc importé');
+          setPoses(vraiePoses);
+          setFormData(prev => ({ ...prev, pose_id: '' }));
+        }
+      } catch (err) {
+        console.error('Erreur chargement poses', err);
+      } finally {
+        setPosesLoading(false);
+      }
+    };
+    fetchPoses();
+  }, [formData.id_patient]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!fichier || !formData.id_patient) {
-      push('Veuillez sélectionner un patient et un fichier', { tone: 'warn' });
+    if (!fichier || !formData.id_patient || !formData.pose_id) {
+      push('Veuillez sélectionner un patient, un implant et un fichier', { tone: 'warn' });
       return;
     }
     setIsUploading(true);
@@ -38,11 +71,13 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     const data = new FormData();
     data.append('fichier', fichier);
     data.append('id_patient', formData.id_patient);
+    data.append('pose_id', formData.pose_id);
     data.append('type_document', formData.type_document);
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('http://localhost:5000/api/upload-document', {
+      const response = await fetch(`${API_URL}/api/upload-document`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` },
         body: data,
@@ -91,6 +126,34 @@ export default function AjouterDocuments({ onOpenCmdK }) {
                   <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>
                 ))}
               </select>
+            </div>
+
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Implant concerné</label>
+              <select
+                value={formData.pose_id}
+                onChange={(e) => setFormData({ ...formData, pose_id: e.target.value })}
+                required
+                disabled={!formData.id_patient || posesLoading}
+                style={selectStyle}
+              >
+                <option value="">
+                  {!formData.id_patient ? '— Sélectionnez d\'abord un patient —'
+                    : posesLoading ? 'Chargement…'
+                    : poses.length === 0 ? 'Aucun implant pour ce patient'
+                    : '— Sélectionner un implant —'}
+                </option>
+                {poses.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.batch_number || 'Lot ?'} · dent {p.tooth_palmer_number || '?'} · {p.date_treatment ? new Date(p.date_treatment).toLocaleDateString('fr-FR') : 'date ?'}
+                  </option>
+                ))}
+              </select>
+              {formData.id_patient && !posesLoading && poses.length === 0 && (
+                <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>
+                  Ajoutez d'abord une pose d'implant pour ce patient avant d'y attacher un document.
+                </p>
+              )}
             </div>
 
             <div style={{ marginBottom: 18 }}>

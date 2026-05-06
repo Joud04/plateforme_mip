@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, Badge, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function ScannerImplant({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -20,7 +21,8 @@ export default function ScannerImplant({ onOpenCmdK }) {
     setResultats(null);
     try {
       const token = localStorage.getItem('token');
-      const reponse = await fetch(`http://localhost:5000/api/scan/${encodeURIComponent(code)}`, {
+      const reponse = await fetch(`${API_URL}/api/scan/${encodeURIComponent(code)}`, {
+        credentials: 'include',
         headers: { 'Authorization': `Bearer ${token}` },
       });
 

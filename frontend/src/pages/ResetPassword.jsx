@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { Button, Input, Card } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function ResetPassword() {
   const navigate = useNavigate();
@@ -25,11 +26,9 @@ export default function ResetPassword() {
     }
 
     try {
-      const reponse = await fetch('http://localhost:5000/api/reset-password', {
-        method: 'POST',
+      const reponse = await fetch(`${API_URL}/api/reset-password`, { credentials: 'include', method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, newPassword }),
-      });
+        body: JSON.stringify({ token, newPassword }), });
       const data = await reponse.json();
 
       if (reponse.ok) {

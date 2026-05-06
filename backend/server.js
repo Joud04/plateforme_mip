@@ -1,7 +1,11 @@
 import express from 'express';
 import cors from 'cors';
-import mysql from 'mysql2/promise'; 
-import dotenv from 'dotenv'; 
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import cookieParser from 'cookie-parser';
+import { z } from 'zod';
+import mysql from 'mysql2/promise';
+import dotenv from 'dotenv';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
@@ -10,24 +14,131 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 
-dotenv.config(); 
+dotenv.config();
 
 const app = express();
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
-// La clé secrète partagée — OBLIGATOIRE dans .env (chaîne aléatoire ≥ 32 caractères)
-if (!process.env.JWT_SECRET) {
-    throw new Error("JWT_SECRET manquant dans .env. Générer une chaîne aléatoire (ex: openssl rand -hex 32) et l'y placer.");
+// 🛡️ Validation stricte des variables d'environnement au démarrage.
+//    En prod, JAMAIS de valeur par défaut silencieuse — on échoue tôt et bruyamment.
+const REQUIRED_ENV = ['JWT_SECRET', 'DB_HOST', 'DB_USER', 'DB_NAME', 'CORS_ORIGIN', 'FRONTEND_URL'];
+const manquantes = REQUIRED_ENV.filter(v => !process.env[v]);
+if (manquantes.length > 0) {
+    throw new Error(`Variables d'environnement manquantes : ${manquantes.join(', ')}. Voir backend/.env.example.`);
+}
+if (process.env.JWT_SECRET.length < 32) {
+    throw new Error("JWT_SECRET trop court. Générer ≥ 32 caractères : openssl rand -hex 32");
 }
 const SECRET_KEY = process.env.JWT_SECRET;
 
+// 🛡️ Headers de sécurité (XSS, clickjacking, MIME-sniffing, HSTS si HTTPS, etc.)
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' }, // pour servir /uploads vers le frontend
+}));
+
 // 🛡️ CORS restreint aux origines autorisées (configurées dans .env, séparées par virgule)
-const allowedOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(',').map(o => o.trim());
+const allowedOrigins = process.env.CORS_ORIGIN.split(',').map(o => o.trim());
 app.use(cors({
     origin: allowedOrigins,
     credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
+
+// 🍪 Options du cookie de session (httpOnly + Secure en prod + SameSite Strict)
+const COOKIE_OPTIONS = {
+    httpOnly: true,
+    secure: IS_PRODUCTION,
+    sameSite: IS_PRODUCTION ? 'strict' : 'lax',
+    maxAge: 24 * 60 * 60 * 1000, // 24h, aligné sur la durée de vie du JWT
+    path: '/',
+};
+
+// 🛡️ Rate limiters — protègent les endpoints sensibles contre brute-force et abus
+const limiteurAuth = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { message: "Trop de tentatives. Réessayez dans 15 minutes." },
+});
+const limiteurMotDePasse = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: { message: "Trop de demandes. Réessayez dans 1 heure." },
+});
+
+// 🛡️ Schémas zod et middleware de validation des inputs
+const motDePasseSchema = z.string()
+    .min(12, "Mot de passe : 12 caractères minimum")
+    .max(200, "Mot de passe trop long")
+    .regex(/[a-zA-Z]/, "Mot de passe : au moins une lettre")
+    .regex(/[0-9]/, "Mot de passe : au moins un chiffre");
+
+const schemas = {
+    login: z.object({
+        email: z.string().email("Email invalide").max(120),
+        password: z.string().min(1, "Mot de passe requis").max(200),
+    }),
+    register: z.object({
+        username: z.string().min(2, "Nom : 2 caractères minimum").max(80),
+        email: z.string().email("Email invalide").max(120),
+        password: motDePasseSchema,
+        role: z.enum(['patient', 'docteur'], { message: "Rôle invalide" }),
+        civility: z.union([z.string(), z.number()]).optional().nullable(),
+        medical_assoc_number: z.string().max(50).optional().nullable(),
+        f_country: z.union([z.string(), z.number()]).optional().nullable(),
+        activation_code: z.string().max(20).optional().nullable(),
+    }),
+    forgotPassword: z.object({ email: z.string().email().max(120) }),
+    resetPassword: z.object({ token: z.string().min(10).max(2000), newPassword: motDePasseSchema }),
+    patientCreate: z.object({
+        prenom: z.string().min(1).max(80),
+        nom: z.string().min(1).max(80),
+        email: z.union([z.string().email(), z.literal('')]).optional().nullable(),
+        civility: z.union([z.string(), z.number()]).optional().nullable(),
+    }),
+    patientUpdate: z.object({
+        first_name: z.string().max(80).optional().nullable(),
+        last_name: z.string().max(80).optional().nullable(),
+        email: z.union([z.string().email(), z.literal('')]).optional().nullable(),
+        phone: z.string().max(40).optional().nullable(),
+        address: z.string().max(200).optional().nullable(),
+        city: z.string().max(80).optional().nullable(),
+        zip_code: z.string().max(20).optional().nullable(),
+        gender: z.union([z.string(), z.number()]).optional().nullable(),
+        date_birth: z.union([z.string(), z.null()]).optional(),
+    }),
+    implantCreate: z.object({
+        reference: z.string().min(1).max(100),
+        summary: z.string().max(255).optional().nullable(),
+        EAN14: z.string().max(20).optional().nullable(),
+    }),
+    article: z.object({
+        title: z.string().min(1).max(255),
+        excerpt: z.string().max(500).optional().nullable(),
+        content: z.string().min(1).max(50000),
+        category: z.string().max(60).optional().nullable(),
+        is_published: z.union([z.boolean(), z.number()]).optional(),
+    }),
+    ticket: z.object({
+        type: z.enum(['bug', 'question', 'avis', 'autre']).optional(),
+        subject: z.string().min(1).max(200),
+        message: z.string().min(1).max(5000),
+    }),
+};
+
+const valider = (schema) => (req, res, next) => {
+    const r = schema.safeParse(req.body);
+    if (!r.success) {
+        return res.status(400).json({ message: r.error.issues[0]?.message || "Données invalides." });
+    }
+    req.body = r.data;
+    next();
+};
 
 // 📧 Helper d'envoi d'email — encapsule la conf Gmail.
 //    Retourne true si l'email a pu être envoyé, false sinon (sans throw : on ne casse pas le flux principal).
@@ -71,6 +182,7 @@ const featureFlags = {
     patientActivationCode: false, // patients.activation_code (patient_activation_code.sql)
     ticketsTable: false,        // table tickets (tickets.sql)
     articlesTable: false,       // table articles (articles.sql)
+    auditLogTable: false,       // table audit_log (audit_log.sql) — HDS
 };
 
 async function detecterColonne(table, colonne) {
@@ -92,6 +204,7 @@ async function detecterTable(table) {
     featureFlags.patientActivationCode = await detecterColonne('patients', 'activation_code');
     featureFlags.ticketsTable          = await detecterTable('tickets');
     featureFlags.articlesTable         = await detecterTable('articles');
+    featureFlags.auditLogTable         = await detecterTable('audit_log');
 
     const desactivees = Object.entries(featureFlags).filter(([, v]) => !v).map(([k]) => k);
     if (desactivees.length > 0) {
@@ -105,10 +218,20 @@ async function detecterTable(table) {
 // ==========================================
 // 🛡️ MIDDLEWARE DE SÉCURITÉ (LE VIGILE)
 // ==========================================
-const authenticateToken = async (req, res, next) => {
+//   Cherche le JWT dans cet ordre :
+//   1. Cookie httpOnly 'token' (recommandé HDS — résistant XSS)
+//   2. Header 'Authorization: Bearer ...' (compat clients API / téléchargements)
+const lireToken = (req) => {
+    const fromCookie = req.cookies?.token;
+    if (fromCookie) return fromCookie;
     const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
+    const fromHeader = authHeader && authHeader.split(' ')[1];
+    if (fromHeader && fromHeader !== 'null' && fromHeader !== 'undefined') return fromHeader;
+    return null;
+};
 
+const authenticateToken = async (req, res, next) => {
+    const token = lireToken(req);
     if (!token) return res.status(401).json({ message: "Accès refusé. Aucun jeton de sécurité." });
 
     let decodedUser;
@@ -134,6 +257,61 @@ const authenticateToken = async (req, res, next) => {
     req.user = decodedUser;
     next();
 };
+
+// ==========================================
+// 📜 AUDIT LOG HDS — qui accède à quelle donnée patient, quand
+// ==========================================
+//   On enregistre après le finish de la réponse pour capter le code de retour.
+//   Dégradé silencieusement si la migration audit_log.sql n'est pas appliquée.
+function audit(action, targetType, getTargetId) {
+    return (req, res, next) => {
+        res.on('finish', () => {
+            if (!featureFlags.auditLogTable) return;
+            try {
+                // Le handler peut poser req.auditTargetId pour capter l'id d'une ressource créée.
+                let targetId = req.auditTargetId;
+                if (targetId === undefined && typeof getTargetId === 'function') targetId = getTargetId(req);
+                targetId = targetId == null ? null : String(targetId).slice(0, 64);
+                const u = req.user || {};
+                const role = u.f_sysdoctor ? 'docteur' : (u.f_syspatient ? 'patient' : (u.id ? 'admin' : 'anonyme'));
+                const ip = (req.headers['x-forwarded-for']?.split(',')[0] || req.ip || '').slice(0, 45);
+
+                pool.query(
+                    `INSERT INTO audit_log
+                       (f_user, user_email, user_role, action, target_type, target_id,
+                        http_method, http_path, ip_address, status_code)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [u.id || null, u.email || null, role, action, targetType, targetId || null,
+                     req.method, req.path.slice(0, 255), ip || null, res.statusCode]
+                ).catch(err => console.error("📜 Erreur audit log :", err.message));
+            } catch (err) {
+                console.error("📜 Erreur audit log :", err.message);
+            }
+        });
+        next();
+    };
+}
+
+// Audit spécifique login : capte aussi les échecs (avant authenticateToken) en lisant req.body.email.
+function auditLogin(req, res, next) {
+    res.on('finish', () => {
+        if (!featureFlags.auditLogTable) return;
+        try {
+            const ip = (req.headers['x-forwarded-for']?.split(',')[0] || req.ip || '').slice(0, 45);
+            pool.query(
+                `INSERT INTO audit_log
+                   (user_email, user_role, action, target_type, http_method, http_path, ip_address, status_code)
+                 VALUES (?, 'anonyme', ?, 'user', ?, ?, ?, ?)`,
+                [req.body?.email?.slice(0, 120) || null,
+                 res.statusCode === 200 ? 'login_ok' : 'login_fail',
+                 req.method, req.path.slice(0, 255), ip || null, res.statusCode]
+            ).catch(err => console.error("📜 Erreur audit login :", err.message));
+        } catch (err) {
+            console.error("📜 Erreur audit login :", err.message);
+        }
+    });
+    next();
+}
 
 // ==========================================
 // 👑 SUPER-VIGILE (RÉSERVÉ AUX ADMINS)
@@ -168,7 +346,7 @@ app.get('/api/admin/users', authenticateToken, isAdmin, async (req, res) => {
 });
 
 // Suspendre / réactiver un compte utilisateur
-app.put('/api/admin/users/:id/status', authenticateToken, isAdmin, async (req, res) => {
+app.put('/api/admin/users/:id/status', authenticateToken, isAdmin, audit('admin_user_status', 'user', req => req.params.id), async (req, res) => {
     if (!featureFlags.userIsActive) {
         return res.status(503).json({ message: "Fonctionnalité indisponible — migration users_is_active.sql non appliquée." });
     }
@@ -206,7 +384,7 @@ app.get('/api/admin/implants', authenticateToken, isAdmin, async (req, res) => {
 });
 
 // 3. Ajouter un nouvel implant au catalogue global
-app.post('/api/admin/implants', authenticateToken, isAdmin, async (req, res) => {
+app.post('/api/admin/implants', authenticateToken, isAdmin, valider(schemas.implantCreate), async (req, res) => {
     const { reference, summary, EAN14 } = req.body;
     try {
         await pool.query(
@@ -220,7 +398,7 @@ app.post('/api/admin/implants', authenticateToken, isAdmin, async (req, res) => 
 });
 
 // 4. Supprimer un implant du catalogue
-app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, async (req, res) => {
+app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, audit('admin_delete_implant', 'implant', req => req.params.id), async (req, res) => {
     try {
         await pool.query('DELETE FROM implants WHERE id = ?', [req.params.id]);
         res.json({ message: "Implant retiré du catalogue." });
@@ -233,10 +411,12 @@ app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, async (req, re
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 🔒 Téléchargement de document : protégé par JWT (token accepté en header OU en query string,
-//    car les balises <a href> ne peuvent pas porter de header Authorization).
-app.get('/uploads/:filename', (req, res) => {
-    const token = (req.headers['authorization']?.split(' ')[1]) || req.query.token;
+// 🔒 Téléchargement de document : protégé par JWT.
+//    Token lu depuis : cookie httpOnly (par défaut, navigateur), header Authorization, ou query ?token=
+//    (le query reste utilisé en fallback pour les <a href> qui ne peuvent pas porter Authorization
+//     en cross-origin sans credentials — utiliser exclusivement en interne).
+app.get('/uploads/:filename', audit('view_document', 'document', req => req.params.filename), (req, res) => {
+    const token = lireToken(req) || req.query.token;
     if (!token) return res.status(401).send("Authentification requise.");
 
     try {
@@ -265,9 +445,11 @@ const storage = multer.diskStorage({
 const upload = multer({ storage: storage });
 
 // Route pour uploader un document de traçabilité
-app.post('/api/upload-document', authenticateToken, upload.single('fichier'), async (req, res) => {
+//    Le document est attaché à une POSE EXISTANTE (ligne patient_allx_implant) du patient,
+//    pas à un implant arbitraire du catalogue. Le frontend doit fournir pose_id.
+app.post('/api/upload-document', authenticateToken, audit('upload_document', 'patient', req => req.body?.id_patient), upload.single('fichier'), async (req, res) => {
     try {
-        const { id_patient, type_document } = req.body;
+        const { id_patient, type_document, pose_id } = req.body;
         const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
 
         // 🛡️ Filtrage rôle : seul un docteur lié au patient (ou un admin) peut ajouter un document
@@ -287,32 +469,30 @@ app.post('/api/upload-document', authenticateToken, upload.single('fichier'), as
         if (!req.file) {
             return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
         }
+        if (!pose_id) {
+            return res.status(400).json({ message: "Veuillez sélectionner l'implant concerné." });
+        }
+
+        // 🛡️ Vérification que la pose appartient bien au patient
+        const [poses] = await pool.query(
+            'SELECT id FROM patient_allx_implant WHERE id = ? AND f_syspatient = ?',
+            [pose_id, id_patient]
+        );
+        if (poses.length === 0) {
+            return res.status(400).json({ message: "Implant introuvable pour ce patient." });
+        }
 
         const fileUrl = `/uploads/${req.file.filename}`;
 
-        // ⚠️ TODO UX : la route stocke le document dans patient_allx_implant en l'attachant
-        //    arbitrairement au PREMIER implant du catalogue (faute de sélecteur côté UI).
-        //    Le fix complet implique d'ajouter un sélecteur d'implant dans AjouterDoc.jsx
-        //    et de passer implant_id ici, puis vérifier qu'il appartient bien au patient.
-        const [implantExiste] = await pool.query("SELECT id FROM implants LIMIT 1");
-        if (implantExiste.length === 0) {
-            return res.status(400).json({ message: "Impossible d'ajouter le document : catalogue d'implants vide." });
-        }
-        const vraiImplantId = implantExiste[0].id;
-
-        // Pour un admin (sysdoctor null), on stocke 0 plutôt qu'un docteur arbitraire.
-        const docId = sysdoctor || 0;
-
-        const sqlInsert = `
-            INSERT INTO patient_allx_implant (
-                f_syspatient, f_sysdoctor, f_sysimplant, tooth_palmer_number, attached_doc_url, attached_doc_datetime,
-                date_treatment, batch_number, expiry_date, comment,
-                f_user_insert, datetime_insert, f_user_update, datetime_update
-            )
-            VALUES (?, ?, ?, 0, ?, NOW(), CURDATE(), 'Doc importé', CURDATE(), ?, ?, NOW(), ?, NOW())
-        `;
-
-        await pool.query(sqlInsert, [id_patient, docId, vraiImplantId, fileUrl, type_document, userId, userId]);
+        // 🌟 UPDATE plutôt que INSERT : on attache le document à la pose existante
+        const typeSafe = (type_document || 'Document').toString().slice(0, 100);
+        await pool.query(
+            `UPDATE patient_allx_implant
+             SET attached_doc_url = ?, attached_doc_datetime = NOW(),
+                 comment = ?, f_user_update = ?, datetime_update = NOW()
+             WHERE id = ? AND f_syspatient = ?`,
+            [fileUrl, typeSafe, userId, pose_id, id_patient]
+        );
 
         // 📧 Notification email au patient (si on a son adresse) — non bloquant
         try {
@@ -360,7 +540,7 @@ app.get('/api/test-db', async (req, res) => {
 
 // --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ) ---
 // --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ POUR DOCTEUR ET ADMIN) ---
-app.get('/api/patients', authenticateToken, async (req, res) => {
+app.get('/api/patients', authenticateToken, audit('list_patients', 'patient'), async (req, res) => {
     try {
         const doctorId = req.user.f_sysdoctor;
         const patientId = req.user.f_syspatient;
@@ -400,7 +580,7 @@ function genererCodeActivation() {
 }
 
 // Ajouter un nouveau patient
-app.post('/api/patients', authenticateToken, async (req, res) => {
+app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'), valider(schemas.patientCreate), async (req, res) => {
     const { prenom, nom, email, civility } = req.body;
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
 
@@ -427,6 +607,7 @@ app.post('/api/patients', authenticateToken, async (req, res) => {
 
         const [resultat] = await pool.query(requetePatient, valeursPatient);
         const newPatientId = resultat.insertId;
+        req.auditTargetId = newPatientId;
 
         if (sysdoctor) {
             const requeteLiaison = `
@@ -470,7 +651,7 @@ app.post('/api/patients', authenticateToken, async (req, res) => {
 });
 
 // Route pour la création de compte (Register)
-app.post('/api/register', async (req, res) => {
+app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (req, res) => {
     try {
         const { username, email, password, role, civility, medical_assoc_number, f_country } = req.body;
 
@@ -556,7 +737,7 @@ app.post('/api/register', async (req, res) => {
 });
 
 // Route pour la connexion (Login)
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (req, res) => {
     const { email, password } = req.body;
 
     if (!email || !password) {
@@ -584,25 +765,29 @@ app.post('/api/login', async (req, res) => {
 
         // 🌟 CORRECTION DU JETON : On ajoute l'identité f_sysdoctor et f_syspatient
         const token = jwt.sign(
-            { 
-                id: user.id, 
+            {
+                id: user.id,
                 email: user.email,
                 f_sysdoctor: user.f_sysdoctor,
-                f_syspatient: user.f_syspatient 
-            }, 
-            SECRET_KEY, 
+                f_syspatient: user.f_syspatient
+            },
+            SECRET_KEY,
             { expiresIn: '24h' }
         );
 
+        // 🍪 Cookie httpOnly : la session vit dans le cookie, JS ne peut pas la lire (anti-XSS)
+        res.cookie('token', token, COOKIE_OPTIONS);
+
         res.status(200).json({
             message: "Connexion réussie",
+            // token: renvoyé en body pour rétrocompat (clients API). À retirer une fois la migration cookie complète côté frontend.
             token: token,
             user: {
                 id: user.id,
                 username: user.username,
                 email: user.email,
-                f_sysdoctor: user.f_sysdoctor, 
-                f_syspatient: user.f_syspatient 
+                f_sysdoctor: user.f_sysdoctor,
+                f_syspatient: user.f_syspatient
             }
         });
 
@@ -709,7 +894,7 @@ app.get('/api/admin/articles', authenticateToken, isAdmin, async (req, res) => {
 });
 
 // Créer un article (admin)
-app.post('/api/admin/articles', authenticateToken, isAdmin, async (req, res) => {
+app.post('/api/admin/articles', authenticateToken, isAdmin, valider(schemas.article), async (req, res) => {
     if (!featureFlags.articlesTable) {
         return res.status(503).json({ message: "Migration articles.sql non appliquée." });
     }
@@ -731,7 +916,7 @@ app.post('/api/admin/articles', authenticateToken, isAdmin, async (req, res) => 
 });
 
 // Modifier un article (admin)
-app.put('/api/admin/articles/:id', authenticateToken, isAdmin, async (req, res) => {
+app.put('/api/admin/articles/:id', authenticateToken, isAdmin, valider(schemas.article), async (req, res) => {
     const { title, excerpt, content, category, is_published } = req.body;
     try {
         await pool.query(
@@ -764,7 +949,7 @@ app.delete('/api/admin/articles/:id', authenticateToken, isAdmin, async (req, re
 // ==========================================
 
 // Créer un ticket (tout utilisateur authentifié)
-app.post('/api/tickets', authenticateToken, async (req, res) => {
+app.post('/api/tickets', authenticateToken, valider(schemas.ticket), async (req, res) => {
     if (!featureFlags.ticketsTable) {
         return res.status(503).json({ message: "Migration tickets.sql non appliquée." });
     }
@@ -1027,9 +1212,29 @@ app.put('/api/user/profile', authenticateToken, async (req, res) => {
         const { id, f_sysdoctor, f_syspatient } = req.user;
         const updates = req.body;
 
+        // 🛡️ Validation des champs basiques (zod côté lourd ; ici on est compact)
+        if (updates.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updates.email)) {
+            return res.status(400).json({ message: "Email invalide." });
+        }
+        if (updates.username && (updates.username.length < 2 || updates.username.length > 80)) {
+            return res.status(400).json({ message: "Nom d'utilisateur : 2 à 80 caractères." });
+        }
+
         await pool.query('UPDATE users SET username = ?, email = ? WHERE id = ?', [updates.username, updates.email, id]);
 
         if (updates.password && updates.password.trim() !== '') {
+            // 🛡️ Vérifier l'ancien mot de passe avant de le changer (anti session-hijack)
+            if (!updates.currentPassword) {
+                return res.status(400).json({ message: "Mot de passe actuel requis pour le changer." });
+            }
+            const [rows] = await pool.query('SELECT password FROM users WHERE id = ?', [id]);
+            if (rows.length === 0 || !(await bcrypt.compare(updates.currentPassword, rows[0].password))) {
+                return res.status(403).json({ message: "Mot de passe actuel incorrect." });
+            }
+            // Politique de mot de passe : 12+ caractères, une lettre, un chiffre
+            if (updates.password.length < 12 || !/[a-zA-Z]/.test(updates.password) || !/[0-9]/.test(updates.password)) {
+                return res.status(400).json({ message: "Mot de passe : 12 caractères minimum, au moins une lettre et un chiffre." });
+            }
             const saltRounds = 10;
             const hashedPassword = await bcrypt.hash(updates.password, saltRounds);
             await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, id]);
@@ -1055,7 +1260,7 @@ app.put('/api/user/profile', authenticateToken, async (req, res) => {
 });
 
 // --- 1. RÉCUPÉRER UN PATIENT DÉTAILLÉ ---
-app.get('/api/patients/:id', authenticateToken, async (req, res) => {
+app.get('/api/patients/:id', authenticateToken, audit('view_patient', 'patient', req => req.params.id), async (req, res) => {
     try {
         const { id } = req.params;
         const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
@@ -1097,7 +1302,7 @@ app.get('/api/patients/:id', authenticateToken, async (req, res) => {
 });
 
 // MODIFIER UN PATIENT
-app.put('/api/patients/:id', authenticateToken, async (req, res) => {
+app.put('/api/patients/:id', authenticateToken, audit('update_patient', 'patient', req => req.params.id), valider(schemas.patientUpdate), async (req, res) => {
     try {
         const { id } = req.params;
         const data = req.body;
@@ -1134,7 +1339,7 @@ app.put('/api/patients/:id', authenticateToken, async (req, res) => {
 });
 
 // SUPPRIMER UN PATIENT
-app.delete('/api/patients/:id', authenticateToken, async (req, res) => {
+app.delete('/api/patients/:id', authenticateToken, audit('delete_patient', 'patient', req => req.params.id), async (req, res) => {
     try {
         const { id } = req.params;
         const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
@@ -1165,7 +1370,7 @@ app.delete('/api/patients/:id', authenticateToken, async (req, res) => {
 // ==========================================
 // 📧 MOT DE PASSE OUBLIÉ
 // ==========================================
-app.post('/api/forgot-password', async (req, res) => {
+app.post('/api/forgot-password', limiteurMotDePasse, valider(schemas.forgotPassword), async (req, res) => {
     const { email } = req.body;
     // 🛡️ Réponse uniforme : on renvoie toujours le même message, qu'il existe ou non
     //    de compte avec cet email. Évite l'énumération.
@@ -1197,7 +1402,7 @@ app.post('/api/forgot-password', async (req, res) => {
 });
 
 // 🔓 PAS DE VIGILE ICI ! L'utilisateur n'est pas connecté quand il clique sur son email.
-app.post('/api/reset-password', async (req, res) => {
+app.post('/api/reset-password', limiteurMotDePasse, valider(schemas.resetPassword), async (req, res) => {
     const { token, newPassword } = req.body;
     try {
         const decoded = jwt.verify(token, SECRET_KEY);
@@ -1210,6 +1415,58 @@ app.post('/api/reset-password', async (req, res) => {
     }
 });
 
+// 🍪 /api/logout : invalide la session côté serveur (efface le cookie)
+app.post('/api/logout', (req, res) => {
+    res.clearCookie('token', { ...COOKIE_OPTIONS, maxAge: 0 });
+    res.json({ message: "Déconnecté." });
+});
+
+// 👤 /api/me : retourne l'utilisateur courant — utilisé par le frontend au démarrage
+//    pour savoir si la session cookie est valide (remplace localStorage.token).
+app.get('/api/me', authenticateToken, async (req, res) => {
+    try {
+        const [rows] = await pool.query('SELECT id, username, email, f_sysdoctor, f_syspatient FROM users WHERE id = ?', [req.user.id]);
+        if (rows.length === 0) return res.status(404).json({ message: "Utilisateur introuvable." });
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Erreur /api/me :", err);
+        res.status(500).json({ message: "Erreur serveur" });
+    }
+});
+
+// 🏥 Healthcheck — utilisé par le load balancer / monitoring HDS
+app.get('/api/health', async (req, res) => {
+    try {
+        await pool.query('SELECT 1');
+        res.json({ status: 'ok', uptime: process.uptime() });
+    } catch {
+        res.status(503).json({ status: 'degraded', message: 'Database unavailable' });
+    }
+});
+
+// 🛡️ Error handler global — masque les stack traces en prod, log côté serveur uniquement.
+//    Attention : doit être déclaré APRÈS toutes les routes pour intercepter leurs erreurs.
+app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+
+    // JSON malformé envoyé par le client
+    if (err.type === 'entity.parse.failed') {
+        return res.status(400).json({ message: "JSON invalide." });
+    }
+    // Body trop gros
+    if (err.type === 'entity.too.large') {
+        return res.status(413).json({ message: "Requête trop volumineuse." });
+    }
+    // CORS bloqué
+    if (err.message && err.message.includes('CORS')) {
+        return res.status(403).json({ message: "Origine non autorisée." });
+    }
+
+    console.error("Erreur non capturée:", err);
+    const message = IS_PRODUCTION ? "Erreur serveur." : (err.message || "Erreur serveur.");
+    res.status(err.status || 500).json({ message });
+});
+
 app.listen(PORT, () => {
-    console.log(`Serveur démarré sur http://localhost:${PORT}`);
+    console.log(`🚀 Serveur démarré sur le port ${PORT} (env: ${IS_PRODUCTION ? 'production' : 'développement'})`);
 });

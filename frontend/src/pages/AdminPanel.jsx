@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, IconButton, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function AdminPanel({ onOpenCmdK }) {
   const { push } = useToast();
@@ -18,8 +19,8 @@ export default function AdminPanel({ onOpenCmdK }) {
       const headers = { 'Authorization': `Bearer ${token}` };
 
       const [resUsers, resImplants] = await Promise.all([
-        fetch('http://localhost:5000/api/admin/users', { headers }),
-        fetch('http://localhost:5000/api/admin/implants', { headers }),
+        fetch(`${API_URL}/api/admin/users`, { credentials: 'include', headers }),
+        fetch(`${API_URL}/api/admin/implants`, { credentials: 'include', headers }),
       ]);
 
       if (resUsers.ok && resImplants.ok) {
@@ -43,7 +44,8 @@ export default function AdminPanel({ onOpenCmdK }) {
     e.preventDefault();
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch('http://localhost:5000/api/admin/implants', {
+      const res = await fetch(`${API_URL}/api/admin/implants`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(newImplant),
@@ -64,7 +66,8 @@ export default function AdminPanel({ onOpenCmdK }) {
     if (!window.confirm(`Voulez-vous ${action} le compte de ${user.username} ?`)) return;
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/admin/users/${user.id}/status`, {
+      const res = await fetch(`${API_URL}/api/admin/users/${user.id}/status`, {
+        credentials: 'include',
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ is_active: user.is_active ? 0 : 1 }),
@@ -85,7 +88,8 @@ export default function AdminPanel({ onOpenCmdK }) {
     if (!window.confirm('Voulez-vous vraiment retirer cet implant du catalogue global ?')) return;
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/admin/implants/${id}`, {
+      const res = await fetch(`${API_URL}/api/admin/implants/${id}`, {
+        credentials: 'include',
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` },
       });

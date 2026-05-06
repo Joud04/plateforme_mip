@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function AddPatient({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -28,7 +29,8 @@ export default function AddPatient({ onOpenCmdK }) {
     e.preventDefault();
     try {
       const token = localStorage.getItem('token');
-      const reponse = await fetch('http://localhost:5000/api/patients', {
+      const reponse = await fetch(`${API_URL}/api/patients`, {
+        credentials: 'include',
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

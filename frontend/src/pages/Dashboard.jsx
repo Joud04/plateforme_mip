@@ -4,6 +4,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, 
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Sparkline } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function Dashboard({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -25,10 +26,10 @@ export default function Dashboard({ onOpenCmdK }) {
         const token = localStorage.getItem('token');
         const headers = { 'Authorization': `Bearer ${token}` };
         const [resP, resS, resPoses, resTop] = await Promise.all([
-          fetch('http://localhost:5000/api/patients', { headers }),
-          fetch('http://localhost:5000/api/biomateriaux', { headers }),
-          fetch('http://localhost:5000/api/stats/poses-mensuelles', { headers }),
-          fetch('http://localhost:5000/api/stats/top-implants', { headers }),
+          fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/stats/poses-mensuelles`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/stats/top-implants`, { credentials: 'include', headers }),
         ]);
         const pData = resP.ok ? await resP.json() : [];
         const sData = resS.ok ? await resS.json() : [];

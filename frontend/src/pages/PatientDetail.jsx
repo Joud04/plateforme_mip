@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, Input, IconButton, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function PatientDetail({ onOpenCmdK }) {
   const { id } = useParams();
@@ -23,7 +24,8 @@ export default function PatientDetail({ onOpenCmdK }) {
     const fetchDetail = async () => {
       try {
         const token = localStorage.getItem('token');
-        const res = await fetch(`http://localhost:5000/api/patients/${id}`, {
+        const res = await fetch(`${API_URL}/api/patients/${id}`, {
+          credentials: 'include',
           headers: { 'Authorization': `Bearer ${token}` },
         });
         if (res.ok) {
@@ -73,7 +75,7 @@ export default function PatientDetail({ onOpenCmdK }) {
       const zip = new JSZip();
 
       for (const url of selectionDocs) {
-        const res = await fetch(`http://localhost:5000${url}?token=${token}`);
+        const res = await fetch(`${API_URL}${url}?token=${token}`, { credentials: 'include' });
         if (!res.ok) continue;
         const blob = await res.blob();
         const filename = url.split('/').pop() || 'document';
@@ -99,7 +101,8 @@ export default function PatientDetail({ onOpenCmdK }) {
     e.preventDefault();
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`http://localhost:5000/api/patients/${id}`, {
+      const res = await fetch(`${API_URL}/api/patients/${id}`, {
+        credentials: 'include',
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(formData),
@@ -205,7 +208,7 @@ export default function PatientDetail({ onOpenCmdK }) {
                     <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.expiry_date ? new Date(imp.expiry_date).toLocaleDateString('fr-FR') : '—'}</div>
                     <div>
                       {imp.attached_doc_url ? (
-                        <a href={`http://localhost:5000${imp.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" title="Voir le document" style={{ color: 'var(--accent)', display: 'inline-flex' }}>
+                        <a href={`${API_URL}${imp.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" title="Voir le document" style={{ color: 'var(--accent)', display: 'inline-flex' }}>
                           <Icon name="file" size={16} />
                         </a>
                       ) : (
@@ -295,7 +298,7 @@ export default function PatientDetail({ onOpenCmdK }) {
                       onChange={() => toggleDoc(url)}
                       style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
                     />
-                    <a href={`http://localhost:5000${url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer"
+                    <a href={`${API_URL}${url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer"
                       style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 10, color: 'inherit', minWidth: 0 }}>
                       <div style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--surface-3)', color: 'var(--ink-2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Icon name="file" size={13} />

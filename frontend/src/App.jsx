@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
+import { fetchCurrentUser } from './lib/api';
 import Sidebar from './components/Sidebar';
 import CmdK from './components/CmdK';
 import { ToastProvider } from './components/primitives';
@@ -27,8 +28,26 @@ import ArticleDetail from './pages/ArticleDetail';
 import Login from './pages/Login';
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('token'));
+  // Init optimiste depuis localStorage 'user' (rendu rapide), puis validation via /api/me (cookie httpOnly).
+  const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('user'));
+  const [authChecked, setAuthChecked] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+
+  // 🍪 Vérifie que la session cookie est encore valide auprès du backend.
+  //    Si elle ne l'est plus, on nettoie le localStorage et on bascule sur la page de login.
+  useEffect(() => {
+    fetchCurrentUser().then((u) => {
+      if (u) {
+        setIsAuthenticated(true);
+        localStorage.setItem('user', JSON.stringify(u));
+      } else {
+        setIsAuthenticated(false);
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+      }
+      setAuthChecked(true);
+    });
+  }, []);
 
   // Applique le thème (light/dark) au document — par défaut clair
   useEffect(() => {

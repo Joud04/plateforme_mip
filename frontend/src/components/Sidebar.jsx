@@ -1,6 +1,7 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Icon from './Icon';
 import { Avatar, IconButton } from './primitives';
+import { apiLogout } from '../lib/api';
 
 export default function Sidebar() {
   const location = useLocation();
@@ -26,9 +27,8 @@ export default function Sidebar() {
     { to: '/parametres', label: 'Paramètres',      icon: 'settings' },
   ];
 
-  const handleLogout = () => {
-    localStorage.removeItem('user');
-    localStorage.removeItem('token');
+  const handleLogout = async () => {
+    await apiLogout();
     localStorage.clear();
     window.location.href = '/login';
   };

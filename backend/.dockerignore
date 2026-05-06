@@ -1,0 +1,11 @@
+node_modules
+.env
+.env.local
+*.log
+uploads/*
+!uploads/.gitkeep
+.git
+.gitignore
+.DS_Store
+Dockerfile
+.dockerignore

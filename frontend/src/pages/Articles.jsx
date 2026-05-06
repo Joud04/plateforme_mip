@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input } from '../components/primitives';
+import { API_URL } from '../lib/api';
 
 export default function Articles({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -14,7 +15,8 @@ export default function Articles({ onOpenCmdK }) {
     const charger = async () => {
       try {
         const token = localStorage.getItem('token');
-        const res = await fetch('http://localhost:5000/api/articles', {
+        const res = await fetch(`${API_URL}/api/articles`, {
+          credentials: 'include',
           headers: { 'Authorization': `Bearer ${token}` },
         });
         if (res.ok) setArticles(await res.json());
