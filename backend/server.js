@@ -13,6 +13,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
+import { spawn } from 'child_process';
 
 dotenv.config();
 
@@ -195,6 +196,7 @@ const featureFlags = {
     ticketsTable: false,        // table tickets (tickets.sql)
     articlesTable: false,       // table articles (articles.sql)
     auditLogTable: false,       // table audit_log (audit_log.sql) — HDS
+    docVerification: false,     // colonne patient_allx_implant.doc_verification (doc_verification.sql)
 };
 
 async function detecterColonne(table, colonne) {
@@ -217,6 +219,7 @@ async function detecterTable(table) {
     featureFlags.ticketsTable          = await detecterTable('tickets');
     featureFlags.articlesTable         = await detecterTable('articles');
     featureFlags.auditLogTable         = await detecterTable('audit_log');
+    featureFlags.docVerification       = await detecterColonne('patient_allx_implant', 'doc_verification');
 
     const desactivees = Object.entries(featureFlags).filter(([, v]) => !v).map(([k]) => k);
     if (desactivees.length > 0) {
@@ -446,6 +449,64 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
     res.sendFile(path.join(__dirname, 'uploads', filename));
 });
 
+// 🐍 Lance le script Python verify_document.py et retourne le JSON parsé.
+//    Robuste : timeout 15s, ne lève jamais d'exception, retourne un objet "erreur" en cas de souci.
+//    Configurable via PYTHON_BIN dans .env (par défaut : 'py' sur Windows, 'python3' ailleurs).
+function lancerVerifDocument({ filePath, type, batch, expiry, ref, tooth }) {
+    return new Promise((resolve) => {
+        const pyBin = process.env.PYTHON_BIN || (process.platform === 'win32' ? 'py' : 'python3');
+        const scriptPath = path.join(__dirname, 'scripts', 'verify_document.py');
+        const args = [scriptPath, '--file', filePath];
+        if (type)   args.push('--type-document',     String(type));
+        if (batch)  args.push('--expected-batch',    String(batch));
+        if (expiry) args.push('--expected-expiry',   String(expiry).slice(0, 10));
+        if (ref)    args.push('--expected-reference', String(ref));
+        if (tooth != null && tooth !== 0 && tooth !== '0') args.push('--expected-tooth', String(tooth));
+
+        let stdout = '';
+        let stderr = '';
+        let killed = false;
+
+        let proc;
+        try {
+            proc = spawn(pyBin, args, { windowsHide: true });
+        } catch (err) {
+            return resolve({ status: 'erreur', warnings: [`Spawn Python échoué : ${err.message}`], checked_at: new Date().toISOString() });
+        }
+
+        const timer = setTimeout(() => {
+            killed = true;
+            try { proc.kill(); } catch { /* ignore */ }
+        }, 15000);
+
+        proc.stdout.on('data', (d) => { stdout += d.toString(); });
+        proc.stderr.on('data', (d) => { stderr += d.toString(); });
+
+        proc.on('error', (err) => {
+            clearTimeout(timer);
+            resolve({ status: 'erreur', warnings: [`Python introuvable (${pyBin}) : ${err.message}`], checked_at: new Date().toISOString() });
+        });
+
+        proc.on('close', () => {
+            clearTimeout(timer);
+            if (killed) {
+                return resolve({ status: 'erreur', warnings: ['timeout vérification document (>15s)'], checked_at: new Date().toISOString() });
+            }
+            try {
+                // Le JSON est sur la dernière ligne non vide
+                const lines = stdout.trim().split('\n').filter(Boolean);
+                resolve(JSON.parse(lines[lines.length - 1]));
+            } catch (e) {
+                resolve({
+                    status: 'erreur',
+                    warnings: [`parse JSON échoué : ${e.message}`, stderr.slice(0, 200)],
+                    checked_at: new Date().toISOString(),
+                });
+            }
+        });
+    });
+}
+
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         cb(null, 'uploads/'); 
@@ -506,6 +567,50 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
             [fileUrl, typeSafe, userId, pose_id, id_patient]
         );
 
+        // 🐍 Vérification automatique du document : lecture Python (texte natif PDF + OCR fallback)
+        //    On compare avec les valeurs saisies sur la pose pour flagger les incohérences.
+        let verification = null;
+        if (featureFlags.docVerification) {
+            try {
+                const [poseInfo] = await pool.query(
+                    `SELECT pi.batch_number, pi.expiry_date, pi.tooth_palmer_number, i.reference
+                     FROM patient_allx_implant pi
+                     LEFT JOIN implants i ON i.id = pi.f_sysimplant
+                     WHERE pi.id = ?`,
+                    [pose_id]
+                );
+                const expected = poseInfo[0] || {};
+                // mysql2 retourne les DATE comme objets Date à minuit local — toISOString décale d'1h en zone +1.
+                // On extrait donc les composantes LOCALES (ou on slice la string si dateStrings est activé).
+                const toLocalISODate = (d) => {
+                    if (!d) return null;
+                    if (typeof d === 'string') return d.slice(0, 10);
+                    const yyyy = d.getFullYear();
+                    const mm = String(d.getMonth() + 1).padStart(2, '0');
+                    const dd = String(d.getDate()).padStart(2, '0');
+                    return `${yyyy}-${mm}-${dd}`;
+                };
+                const expiryISO = toLocalISODate(expected.expiry_date);
+
+                verification = await lancerVerifDocument({
+                    filePath: path.join(__dirname, 'uploads', req.file.filename),
+                    type: typeSafe,
+                    batch: expected.batch_number,
+                    expiry: expiryISO,
+                    ref: expected.reference,
+                    tooth: expected.tooth_palmer_number,
+                });
+
+                await pool.query(
+                    `UPDATE patient_allx_implant SET doc_verification = ? WHERE id = ?`,
+                    [JSON.stringify(verification), pose_id]
+                );
+            } catch (verifErr) {
+                console.error("Erreur vérification document :", verifErr);
+                // On ne casse pas l'upload pour ça
+            }
+        }
+
         // 📧 Notification email au patient (si on a son adresse) — non bloquant
         try {
             const [patient] = await pool.query(
@@ -529,7 +634,7 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
             console.error("Erreur lookup patient pour notification email :", mailErr);
         }
 
-        res.status(200).json({ message: "Document sauvegardé avec succès !", url: fileUrl });
+        res.status(200).json({ message: "Document sauvegardé avec succès !", url: fileUrl, verification });
     } catch (error) {
         console.error("Erreur d'upload :", error);
         res.status(500).json({ message: "Erreur lors de l'enregistrement du document." });
@@ -1201,10 +1306,11 @@ app.get('/api/tracabilite', authenticateToken, async (req, res) => {
         const sysdoctor = req.user.f_sysdoctor;
         const syspatient = req.user.f_syspatient; 
         
+        const docVerifCol = featureFlags.docVerification ? ', pi.doc_verification' : '';
         let sql = `
-            SELECT p.first_name, p.last_name, pi.date_treatment, pi.tooth_palmer_number, 
+            SELECT p.first_name, p.last_name, pi.date_treatment, pi.tooth_palmer_number,
                    pi.batch_number, pi.expiry_date, pi.b_failureswitch, pi.comment,
-                   pi.attached_doc_url 
+                   pi.attached_doc_url${docVerifCol}
             FROM patient_allx_implant pi
             JOIN patients p ON pi.f_syspatient = p.id
         `;

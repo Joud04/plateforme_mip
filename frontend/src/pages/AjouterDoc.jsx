@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, useToast } from '../components/primitives';
+import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
 export default function AjouterDocuments({ onOpenCmdK }) {
@@ -14,6 +15,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
   const [formData, setFormData] = useState({ id_patient: '', pose_id: '', type_document: 'Certificat de Lot' });
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [verification, setVerification] = useState(null);
 
   useEffect(() => {
     const fetchPatients = async () => {
@@ -84,10 +86,22 @@ export default function AjouterDocuments({ onOpenCmdK }) {
       });
 
       if (response.ok) {
-        push('Document ajouté avec succès', { tone: 'success' });
-        navigate('/tracabilite');
+        const data = await response.json().catch(() => ({}));
+        if (data.verification) {
+          setVerification(data.verification);
+          // Si vérification problématique, on reste sur la page pour montrer le détail.
+          if (data.verification.status === 'incoherent') {
+            push("Document ajouté, mais incohérence détectée — vérifiez le détail.", { tone: 'warn' });
+          } else {
+            push('Document ajouté avec succès', { tone: 'success' });
+            setTimeout(() => navigate('/tracabilite'), 1500);
+          }
+        } else {
+          push('Document ajouté avec succès', { tone: 'success' });
+          navigate('/tracabilite');
+        }
       } else {
-        push('Erreur lors de l\'envoi', { tone: 'danger' });
+        push("Erreur lors de l'envoi", { tone: 'danger' });
       }
     } catch (error) {
       console.error('Erreur réseau', error);
@@ -116,6 +130,34 @@ export default function AjouterDocuments({ onOpenCmdK }) {
       />
 
       <div className="page-fade" style={{ padding: 32 }}>
+        {verification && (
+          <Card style={{ maxWidth: 640, margin: '0 auto 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+              <div style={{
+                width: 38, height: 38, borderRadius: 9, flexShrink: 0,
+                background: verification.status === 'incoherent' ? 'var(--danger-bg)' : 'var(--accent-bg)',
+                color: verification.status === 'incoherent' ? 'var(--danger)' : 'var(--accent)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <Icon name={verification.status === 'incoherent' ? 'alert' : 'shield-check'} size={18} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div className="serif" style={{ fontSize: 16, fontWeight: 500, marginBottom: 4 }}>
+                  {verification.status === 'incoherent'
+                    ? "Incohérence détectée dans le document"
+                    : verification.status === 'non_lisible' || verification.status === 'erreur'
+                      ? "Document non vérifiable automatiquement"
+                      : "Document vérifié"}
+                </div>
+                <p style={{ fontSize: 12.5, color: 'var(--ink-3)', margin: '0 0 10px', lineHeight: 1.5 }}>
+                  Le contenu du PDF a été lu et comparé aux informations de l'implant. Survolez le badge pour voir les détails.
+                </p>
+                <DocVerificationBadge verification={verification} />
+              </div>
+            </div>
+          </Card>
+        )}
+
         <Card style={{ maxWidth: 640, margin: '0 auto' }}>
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: 18 }}>

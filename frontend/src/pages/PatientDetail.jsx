@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, Input, IconButton, useToast } from '../components/primitives';
+import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
 export default function PatientDetail({ onOpenCmdK }) {
@@ -206,7 +207,7 @@ export default function PatientDetail({ onOpenCmdK }) {
                     <div className="mono" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.batch_number || '—'}</div>
                     <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.date_treatment ? new Date(imp.date_treatment).toLocaleDateString('fr-FR') : '—'}</div>
                     <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.expiry_date ? new Date(imp.expiry_date).toLocaleDateString('fr-FR') : '—'}</div>
-                    <div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                       {imp.attached_doc_url ? (
                         <a href={`${API_URL}${imp.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" title="Voir le document" style={{ color: 'var(--accent)', display: 'inline-flex' }}>
                           <Icon name="file" size={16} />
@@ -214,6 +215,7 @@ export default function PatientDetail({ onOpenCmdK }) {
                       ) : (
                         <span style={{ color: 'var(--ink-4)' }}>—</span>
                       )}
+                      <DocVerificationBadge verification={imp.doc_verification} compact />
                     </div>
                   </div>
                 ))}

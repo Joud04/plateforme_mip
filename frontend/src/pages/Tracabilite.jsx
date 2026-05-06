@@ -5,6 +5,7 @@ import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
 export default function Tracabilite({ onOpenCmdK }) {
@@ -198,7 +199,7 @@ export default function Tracabilite({ onOpenCmdK }) {
                 <div>
                   {failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}
                 </div>
-                <div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {item.attached_doc_url ? (
                     <a href={`${API_URL}${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
                        style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
@@ -207,6 +208,7 @@ export default function Tracabilite({ onOpenCmdK }) {
                   ) : (
                     <span style={{ color: 'var(--ink-4)', fontSize: 12 }}>—</span>
                   )}
+                  <DocVerificationBadge verification={item.doc_verification} compact />
                 </div>
               </div>
             );

@@ -1,0 +1,7 @@
+# Dépendances pour verify_document.py
+# Installer avec : py -m pip install -r backend/scripts/requirements.txt
+
+pdfplumber>=0.11.0      # extraction texte des PDF natifs (pas d'OCR)
+python-dateutil>=2.9.0  # parser dates en formats variés (FR/EN)
+Pillow>=10.0.0          # lecture des images (JPG/PNG)
+pytesseract>=0.3.10     # OCR Tesseract — dégrade gracieusement si Tesseract n'est pas installé sur le système

@@ -5,6 +5,7 @@ import autoTable from 'jspdf-autotable';
 import JSZip from 'jszip';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, IconButton, useToast } from '../components/primitives';
+import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL, apiLogout } from '../lib/api';
 
 const CIVILITY_LABEL = { 1: 'M.', 2: 'Pr.', 3: 'Mme', 4: 'Dr.' };
@@ -325,7 +326,7 @@ export default function PatientPortal() {
                   <div className="mono" style={{ fontSize: 12 }}>{item.batch_number || '—'}</div>
                   <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.expiry_date)}</div>
                   <div>{failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}</div>
-                  <div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {item.attached_doc_url ? (
                       <a href={`${API_URL}${item.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noopener noreferrer"
                          style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 500 }}>
@@ -334,6 +335,7 @@ export default function PatientPortal() {
                     ) : (
                       <span style={{ color: 'var(--ink-4)', fontSize: 12 }}>—</span>
                     )}
+                    <DocVerificationBadge verification={item.doc_verification} compact />
                   </div>
                 </div>
               );
