@@ -100,6 +100,11 @@ const schemas = {
         nom: z.string().min(1).max(80),
         email: z.union([z.string().email(), z.literal('')]).optional().nullable(),
         civility: z.union([z.string(), z.number()]).optional().nullable(),
+        telephone: z.string().max(40).optional().nullable(),
+        date_naissance: z.union([z.string(), z.literal('')]).optional().nullable(),
+        adresse: z.string().max(200).optional().nullable(),
+        ville: z.string().max(80).optional().nullable(),
+        code_postal: z.string().max(20).optional().nullable(),
     }),
     patientUpdate: z.object({
         first_name: z.string().max(80).optional().nullable(),
@@ -128,6 +133,13 @@ const schemas = {
         type: z.enum(['bug', 'question', 'avis', 'autre']).optional(),
         subject: z.string().min(1).max(200),
         message: z.string().min(1).max(5000),
+    }),
+    stock: z.object({
+        f_sysimplant: z.union([z.string(), z.number()]),
+        batch_number: z.string().min(1).max(30),
+        expiry_date: z.string().min(1).max(20),
+        quantity: z.union([z.number(), z.string().regex(/^\d+$/)]),
+        comment: z.string().max(200).optional().nullable(),
     }),
 };
 
@@ -581,7 +593,7 @@ function genererCodeActivation() {
 
 // Ajouter un nouveau patient
 app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'), valider(schemas.patientCreate), async (req, res) => {
-    const { prenom, nom, email, civility } = req.body;
+    const { prenom, nom, email, civility, telephone, date_naissance, adresse, ville, code_postal } = req.body;
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
 
     // 🛡️ Un patient ne peut pas créer d'autres patients
@@ -592,18 +604,24 @@ app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'),
     try {
         const codeActivation = featureFlags.patientActivationCode ? genererCodeActivation() : null;
 
+        // Date vide → NULL pour MySQL
+        const dateBirth = date_naissance && date_naissance.trim() ? date_naissance : null;
+        const civilityNum = civility ? parseInt(civility, 10) : 1;
+
         // Schéma adaptatif : insertion avec ou sans activation_code selon la migration
         const requetePatient = featureFlags.patientActivationCode
             ? `INSERT INTO patients (first_name, last_name, email, activation_code, civility,
+                phone, date_birth, address, city, zip_code,
                 datetime_insert, f_user_insert, datetime_update, f_user_update)
-               VALUES (?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`
             : `INSERT INTO patients (first_name, last_name, email, civility,
+                phone, date_birth, address, city, zip_code,
                 datetime_insert, f_user_insert, datetime_update, f_user_update)
-               VALUES (?, ?, ?, ?, NOW(), ?, NOW(), ?)`;
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`;
 
         const valeursPatient = featureFlags.patientActivationCode
-            ? [prenom, nom, email, codeActivation, civility, userId, userId]
-            : [prenom, nom, email, civility, userId, userId];
+            ? [prenom, nom, email, codeActivation, civilityNum, telephone || null, dateBirth, adresse || null, ville || null, code_postal || null, userId, userId]
+            : [prenom, nom, email, civilityNum, telephone || null, dateBirth, adresse || null, ville || null, code_postal || null, userId, userId];
 
         const [resultat] = await pool.query(requetePatient, valeursPatient);
         const newPatientId = resultat.insertId;
@@ -835,6 +853,45 @@ app.get('/api/biomateriaux', authenticateToken, async (req, res) => {
     } catch (error) {
         console.error("Erreur lors de la récupération des biomatériaux :", error);
         res.status(500).json({ erreur: "Impossible de récupérer les données des biomatériaux." });
+    }
+});
+
+// 📦 Recevoir un lot — ajoute une ligne de stock pour un docteur
+app.post('/api/biomateriaux/stock', authenticateToken, audit('add_stock', 'implant', req => req.body?.f_sysimplant),
+    valider(schemas.stock), async (req, res) => {
+    const { f_sysimplant, batch_number, expiry_date, quantity, comment } = req.body;
+    const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+    if (!sysdoctor) return res.status(400).json({ message: "La réception de stock se fait depuis un compte praticien." });
+
+    const qty = parseInt(quantity, 10);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
+        return res.status(400).json({ message: "Quantité invalide (1 à 10000)." });
+    }
+
+    try {
+        // Vérifier que l'implant existe
+        const [imp] = await pool.query('SELECT id FROM implants WHERE id = ?', [f_sysimplant]);
+        if (imp.length === 0) return res.status(400).json({ message: "Implant inconnu." });
+
+        const sql = featureFlags.stockByDoctor
+            ? `INSERT INTO implant_allx_stock
+                 (date, f_sysimplant, batch_number, expiry_date, f_sysdoctor, quantity, comment, f_user_insert, datetime_insert)
+               VALUES (CURDATE(), ?, ?, ?, ?, ?, ?, ?, NOW())`
+            : `INSERT INTO implant_allx_stock
+                 (date, f_sysimplant, batch_number, expiry_date, quantity, comment, f_user_insert, datetime_insert)
+               VALUES (CURDATE(), ?, ?, ?, ?, ?, ?, NOW())`;
+
+        const params = featureFlags.stockByDoctor
+            ? [f_sysimplant, batch_number, expiry_date, sysdoctor, qty, comment || null, userId]
+            : [f_sysimplant, batch_number, expiry_date, qty, comment || null, userId];
+
+        const [r] = await pool.query(sql, params);
+        res.status(201).json({ message: "Lot enregistré.", id: r.insertId });
+    } catch (err) {
+        console.error("Erreur add_stock :", err);
+        res.status(500).json({ message: "Erreur serveur." });
     }
 });
 

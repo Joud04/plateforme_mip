@@ -14,27 +14,73 @@ export default function Biomateriaux({ onOpenCmdK }) {
   const [chargement, setChargement] = useState(true);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState(searchParams.get('filter') || 'all');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalForm, setModalForm] = useState({ f_sysimplant: '', batch_number: '', expiry_date: '', quantity: '', comment: '' });
+  const [modalSaving, setModalSaving] = useState(false);
 
-  useEffect(() => {
-    const fetchMateriaux = async () => {
-      try {
-        const token = localStorage.getItem('token');
-        const reponse = await fetch(`${API_URL}/api/biomateriaux`, {
-          credentials: 'include',
-          headers: { 'Authorization': `Bearer ${token}` },
-        });
-        if (reponse.ok) {
-          const data = await reponse.json();
-          setMateriaux(data);
-        }
-      } catch (erreur) {
-        console.error('Erreur réseau:', erreur);
-      } finally {
-        setChargement(false);
+  const charger = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const reponse = await fetch(`${API_URL}/api/biomateriaux`, {
+        credentials: 'include',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      if (reponse.ok) setMateriaux(await reponse.json());
+    } catch (erreur) {
+      console.error('Erreur réseau:', erreur);
+    } finally {
+      setChargement(false);
+    }
+  };
+
+  useEffect(() => { charger(); }, []);
+
+  const ouvrirModalLot = (implantPreselected) => {
+    setModalForm({
+      f_sysimplant: implantPreselected?.implant_id || '',
+      batch_number: '',
+      expiry_date: '',
+      quantity: '',
+      comment: '',
+    });
+    setModalOpen(true);
+  };
+
+  const soumettreLot = async (e) => {
+    e.preventDefault();
+    if (!modalForm.f_sysimplant || !modalForm.batch_number || !modalForm.expiry_date || !modalForm.quantity) {
+      push('Tous les champs sont requis.', { tone: 'warn' });
+      return;
+    }
+    setModalSaving(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/biomateriaux/stock`, {
+        credentials: 'include',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ ...modalForm, quantity: parseInt(modalForm.quantity, 10) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push('Lot enregistré dans votre stock.', { tone: 'success' });
+        setModalOpen(false);
+        charger();
+      } else {
+        push(data.message || "Erreur lors de l'enregistrement.", { tone: 'danger' });
       }
-    };
-    fetchMateriaux();
-  }, []);
+    } catch (err) {
+      console.error(err);
+      push("Erreur réseau.", { tone: 'danger' });
+    } finally {
+      setModalSaving(false);
+    }
+  };
+
+  // Liste unique d'implants pour le sélecteur (depuis le catalogue de biomatériaux)
+  const implantsUniques = Array.from(
+    new Map(materiaux.map((m) => [m.implant_id, m])).values()
+  ).filter((m) => m.implant_id);
 
   const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
@@ -121,9 +167,9 @@ export default function Biomateriaux({ onOpenCmdK }) {
         breadcrumbs={['Espace clinique', 'Biomatériaux']}
         actions={
           <>
-            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => push('Scanner réception bientôt disponible', { tone: 'default' })}>Scanner réception</Button>
+            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => window.location.assign('/scanner-implant')}>Scanner réception</Button>
             <Button variant="secondary" leading={<Icon name="alert" size={13} />} onClick={exporterBonCommande}>Bon de commande</Button>
-            <Button leading={<Icon name="plus" size={14} />} onClick={() => push('Réception de lot bientôt disponible', { tone: 'default' })}>Recevoir un lot</Button>
+            <Button leading={<Icon name="plus" size={14} />} onClick={() => ouvrirModalLot()}>Recevoir un lot</Button>
           </>
         }
       />
@@ -214,6 +260,77 @@ export default function Biomateriaux({ onOpenCmdK }) {
           })}
         </Card>
       </div>
+
+      {/* 📦 Modal "Recevoir un lot" */}
+      {modalOpen && (
+        <div
+          onClick={() => setModalOpen(false)}
+          style={{
+            position: 'fixed', inset: 0,
+            background: 'rgba(0, 0, 0, 0.5)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            zIndex: 1000, padding: 20,
+          }}
+        >
+          <Card
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: 520, width: '100%' }}
+          >
+            <div style={{ marginBottom: 18 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Réception</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Recevoir un lot</div>
+            </div>
+
+            <form onSubmit={soumettreLot}>
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Implant</label>
+                <select
+                  value={modalForm.f_sysimplant}
+                  onChange={(e) => setModalForm({ ...modalForm, f_sysimplant: e.target.value })}
+                  required
+                  style={{
+                    width: '100%', padding: '10px 12px',
+                    background: 'var(--surface)', color: 'var(--ink-1)',
+                    border: '1px solid var(--border-2)', borderRadius: 8,
+                    fontSize: 13, height: 38, outline: 'none',
+                  }}
+                >
+                  <option value="">— Choisir un implant —</option>
+                  {implantsUniques.map((m) => (
+                    <option key={m.implant_id} value={m.implant_id}>
+                      {m.reference_implant} · {m.description?.slice(0, 40) || ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>N° de lot</label>
+                  <Input value={modalForm.batch_number} onChange={(e) => setModalForm({ ...modalForm, batch_number: e.target.value })} placeholder="LOT-2026-001" required />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Date de péremption</label>
+                  <Input type="date" value={modalForm.expiry_date} onChange={(e) => setModalForm({ ...modalForm, expiry_date: e.target.value })} required />
+                </div>
+              </div>
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Quantité</label>
+                <Input type="number" min="1" max="10000" value={modalForm.quantity} onChange={(e) => setModalForm({ ...modalForm, quantity: e.target.value })} placeholder="10" required />
+              </div>
+              <div style={{ marginBottom: 18 }}>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Commentaire (optionnel)</label>
+                <Input value={modalForm.comment} onChange={(e) => setModalForm({ ...modalForm, comment: e.target.value })} placeholder="Fournisseur, n° BL…" />
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>Annuler</Button>
+                <Button type="submit" disabled={modalSaving} leading={<Icon name="check" size={14} />}>
+                  {modalSaving ? 'Enregistrement…' : 'Enregistrer le lot'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

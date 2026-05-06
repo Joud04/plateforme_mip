@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, Input, IconButton, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
+
+const PAGE_SIZE = 20;
 
 export default function Patients({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -12,6 +14,10 @@ export default function Patients({ onOpenCmdK }) {
   const [chargement, setChargement] = useState(true);
   const [q, setQ] = useState('');
   const [selected, setSelected] = useState([]);
+  const [tri, setTri] = useState('recent'); // 'recent' | 'alpha'
+  const [page, setPage] = useState(1);
+  const [importEnCours, setImportEnCours] = useState(false);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     const fetchPatients = async () => {
@@ -50,15 +56,129 @@ export default function Patients({ onOpenCmdK }) {
     }
   };
 
-  const filtered = patients.filter((p) => {
-    if (!q) return true;
-    const haystack = [
-      p.first_name, p.last_name, p.email, p.id,
-    ].filter(Boolean).join(' ').toLowerCase();
-    return haystack.includes(q.toLowerCase());
-  });
+  const filtered = patients
+    .filter((p) => {
+      if (!q) return true;
+      const haystack = [p.first_name, p.last_name, p.email, p.id].filter(Boolean).join(' ').toLowerCase();
+      return haystack.includes(q.toLowerCase());
+    })
+    .sort((a, b) => {
+      if (tri === 'alpha') {
+        return `${a.last_name || ''}`.localeCompare(`${b.last_name || ''}`, 'fr');
+      }
+      return (b.id || 0) - (a.id || 0); // 'recent' = id décroissant
+    });
+
+  // Pagination
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pageSafe = Math.min(page, totalPages);
+  const debut = (pageSafe - 1) * PAGE_SIZE;
+  const fin = debut + PAGE_SIZE;
+  const visibles = filtered.slice(debut, fin);
+
+  // Reset page si la recherche change
+  useEffect(() => { setPage(1); }, [q, tri]);
 
   const toggle = (id) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+
+  // ✉️ Email groupé via mailto: avec les patients sélectionnés en BCC
+  const envoyerEmailGroupe = () => {
+    const emails = patients.filter((p) => selected.includes(p.id) && p.email).map((p) => p.email);
+    if (emails.length === 0) {
+      push("Aucun email disponible parmi les patients sélectionnés.", { tone: 'warn' });
+      return;
+    }
+    const url = `mailto:?bcc=${encodeURIComponent(emails.join(','))}&subject=${encodeURIComponent('Information importante')}`;
+    window.location.href = url;
+  };
+
+  // 📥 Export CSV de la sélection (ou de tout si rien n'est sélectionné)
+  const exporterCSV = () => {
+    const cibles = selected.length > 0 ? patients.filter((p) => selected.includes(p.id)) : filtered;
+    if (cibles.length === 0) {
+      push("Aucun patient à exporter.", { tone: 'warn' });
+      return;
+    }
+    const lignes = [
+      ['ID', 'Civilité', 'Prénom', 'Nom', 'Email', 'Téléphone', 'Date naissance', 'Adresse', 'Ville', 'CP'],
+      ...cibles.map((p) => [
+        p.id, p.civility || '', p.first_name || '', p.last_name || '',
+        p.email || '', p.phone || '',
+        p.date_birth ? String(p.date_birth).slice(0, 10) : '',
+        p.address || '', p.city || '', p.zip_code || '',
+      ]),
+    ];
+    const csv = lignes.map((r) => r.map((c) => {
+      const s = String(c).replaceAll('"', '""');
+      return /[",;\n]/.test(s) ? `"${s}"` : s;
+    }).join(';')).join('\n');
+    const blob = new Blob(["﻿" + csv], { type: 'text/csv;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `patients-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    push(`${cibles.length} patient(s) exporté(s).`, { tone: 'success' });
+  };
+
+  // 📤 Import CSV : parse + POST chaque ligne via /api/patients
+  const onCsvFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // permettre de re-sélectionner le même fichier ensuite
+    if (!file) return;
+    setImportEnCours(true);
+    try {
+      const texte = await file.text();
+      // Parser ; ou , comme séparateur
+      const sep = texte.includes(';') ? ';' : ',';
+      const lignes = texte.split(/\r?\n/).filter((l) => l.trim());
+      const entetes = lignes.shift().split(sep).map((s) => s.trim().toLowerCase().replace(/^"|"$/g, ''));
+      const idx = (n) => entetes.indexOf(n);
+      const iPrenom = idx('prénom') !== -1 ? idx('prénom') : idx('prenom');
+      const iNom = idx('nom');
+      const iEmail = idx('email');
+      const iTel = idx('téléphone') !== -1 ? idx('téléphone') : idx('telephone');
+      const iDate = idx('date naissance') !== -1 ? idx('date naissance') : idx('date_naissance');
+      if (iPrenom === -1 || iNom === -1) {
+        push("CSV invalide : colonnes 'Prénom' et 'Nom' obligatoires.", { tone: 'danger' });
+        return;
+      }
+      const token = localStorage.getItem('token');
+      let ok = 0, fail = 0;
+      for (const ligne of lignes) {
+        const cols = ligne.split(sep).map((s) => s.replace(/^"|"$/g, '').trim());
+        const payload = {
+          prenom: cols[iPrenom],
+          nom: cols[iNom],
+          email: iEmail !== -1 ? cols[iEmail] : '',
+          telephone: iTel !== -1 ? cols[iTel] : '',
+          date_naissance: iDate !== -1 ? cols[iDate] : '',
+          civility: '1',
+        };
+        if (!payload.prenom || !payload.nom) { fail++; continue; }
+        try {
+          const res = await fetch(`${API_URL}/api/patients`, {
+            credentials: 'include',
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok) ok++; else fail++;
+        } catch {
+          fail++;
+        }
+      }
+      push(`Import terminé : ${ok} patient(s) ajouté(s)${fail ? ', ' + fail + ' échec(s)' : ''}.`, { tone: ok > 0 ? 'success' : 'warn' });
+      // Recharger la liste
+      const res2 = await fetch(`${API_URL}/api/patients`, { credentials: 'include', headers: { 'Authorization': `Bearer ${token}` } });
+      if (res2.ok) setPatients(await res2.json());
+    } catch (err) {
+      console.error(err);
+      push("Erreur lors de l'import CSV.", { tone: 'danger' });
+    } finally {
+      setImportEnCours(false);
+    }
+  };
 
   return (
     <div>
@@ -69,7 +189,21 @@ export default function Patients({ onOpenCmdK }) {
         breadcrumbs={['Espace clinique', 'Patients']}
         actions={
           <>
-            <Button variant="secondary" leading={<Icon name="upload" size={13} />} onClick={() => push('Import CSV bientôt disponible', { tone: 'default' })}>Importer CSV</Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={onCsvFile}
+              style={{ display: 'none' }}
+            />
+            <Button
+              variant="secondary"
+              leading={<Icon name="upload" size={13} />}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importEnCours}
+            >
+              {importEnCours ? 'Import…' : 'Importer CSV'}
+            </Button>
             <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-patient')}>Nouveau patient</Button>
           </>
         }
@@ -83,7 +217,14 @@ export default function Patients({ onOpenCmdK }) {
             leading={<Icon name="search" size={14} />}
             style={{ width: 320 }}
           />
-          <Button variant="secondary" leading={<Icon name="filter" size={13} />}>Filtres</Button>
+          <Button
+            variant="secondary"
+            leading={<Icon name="filter" size={13} />}
+            onClick={() => setTri((t) => (t === 'recent' ? 'alpha' : 'recent'))}
+            title="Changer le tri"
+          >
+            Tri : {tri === 'recent' ? 'Récents' : 'A → Z'}
+          </Button>
         </div>
 
         {selected.length > 0 && (
@@ -92,8 +233,8 @@ export default function Patients({ onOpenCmdK }) {
             <div style={{ fontSize: 12.5, color: 'var(--ink-1)', fontWeight: 500 }}>
               {selected.length} patient{selected.length > 1 ? 's' : ''} sélectionné{selected.length > 1 ? 's' : ''}
             </div>
-            <Button variant="ghost" size="sm" leading={<Icon name="mail" size={12} />}>Email groupé</Button>
-            <Button variant="ghost" size="sm" leading={<Icon name="download" size={12} />}>Exporter</Button>
+            <Button variant="ghost" size="sm" leading={<Icon name="mail" size={12} />} onClick={envoyerEmailGroupe}>Email groupé</Button>
+            <Button variant="ghost" size="sm" leading={<Icon name="download" size={12} />} onClick={exporterCSV}>Exporter</Button>
             <div style={{ flex: 1 }} />
             <button onClick={() => setSelected([])} style={{ background: 'none', border: 'none', color: 'var(--ink-3)', cursor: 'pointer', fontSize: 12 }}>Tout désélectionner</button>
           </div>
@@ -128,7 +269,7 @@ export default function Patients({ onOpenCmdK }) {
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>
               Aucun patient trouvé.
             </div>
-          ) : filtered.map((p, i) => {
+          ) : visibles.map((p, i) => {
             const fullName = `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'Sans nom';
             return (
               <div key={p.id}
@@ -138,7 +279,7 @@ export default function Patients({ onOpenCmdK }) {
                   gridTemplateColumns: '36px 80px 2fr 2fr 1fr 110px',
                   padding: '14px 20px',
                   fontSize: 13, color: 'var(--ink-1)',
-                  borderBottom: i === filtered.length - 1 ? 'none' : '1px solid var(--border)',
+                  borderBottom: i === visibles.length - 1 ? 'none' : '1px solid var(--border)',
                   cursor: 'pointer', alignItems: 'center',
                   transition: 'background .12s',
                 }}
@@ -170,10 +311,26 @@ export default function Patients({ onOpenCmdK }) {
           })}
 
           <div style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-3)', borderTop: '1px solid var(--border)' }}>
-            <div>Affichage <span className="num">1–{filtered.length}</span> sur <span className="num">{patients.length}</span></div>
+            <div>
+              Affichage <span className="num">{filtered.length === 0 ? 0 : debut + 1}–{Math.min(fin, filtered.length)}</span> sur <span className="num">{filtered.length}</span>
+              {filtered.length !== patients.length && <span> (filtré de {patients.length})</span>}
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Button variant="secondary" size="sm" leading={<Icon name="arrow-left" size={12} />}>Précédent</Button>
-              <Button variant="secondary" size="sm" trailing={<Icon name="arrow-right" size={12} />}>Suivant</Button>
+              <span className="num" style={{ marginRight: 8 }}>Page {pageSafe} / {totalPages}</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                leading={<Icon name="arrow-left" size={12} />}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={pageSafe <= 1}
+              >Précédent</Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                trailing={<Icon name="arrow-right" size={12} />}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={pageSafe >= totalPages}
+              >Suivant</Button>
             </div>
           </div>
         </Card>

@@ -86,7 +86,6 @@ export function TopBar({ onOpenCmdK }) {
       {onOpenCmdK && (
         <IconButton tooltip="Recherche (⌘K)" onClick={onOpenCmdK}><Icon name="search" size={16} /></IconButton>
       )}
-      <IconButton tooltip="Notifications"><Icon name="bell" size={16} /></IconButton>
       <IconButton tooltip="Thème" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
         <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
       </IconButton>

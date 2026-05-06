@@ -9,8 +9,8 @@ export default function Settings({ onOpenCmdK }) {
   const { push } = useToast();
   const [theme, setTheme] = useState(localStorage.getItem('app-theme') || 'light');
   const [density, setDensity] = useState(localStorage.getItem('app-density') || 'normal');
-  const [emailNotifs, setEmailNotifs] = useState(true);
-  const [stockAlerts, setStockAlerts] = useState(true);
+  const [emailNotifs, setEmailNotifs] = useState(localStorage.getItem('app-notif-email') !== 'false');
+  const [stockAlerts, setStockAlerts] = useState(localStorage.getItem('app-notif-stock') !== 'false');
 
   const applyTheme = (next) => {
     setTheme(next);
@@ -85,19 +85,25 @@ export default function Settings({ onOpenCmdK }) {
           <SettingRow
             title="Alertes de stock critique"
             subtitle="Recevoir une notification lorsque le stock d'un biomatériau passe sous 5 unités."
-            control={<Toggle checked={stockAlerts} onChange={() => setStockAlerts(!stockAlerts)} />}
+            control={<Toggle checked={stockAlerts} onChange={() => { const v = !stockAlerts; setStockAlerts(v); localStorage.setItem('app-notif-stock', v); }} />}
           />
 
           <SettingRow
             title="Résumé hebdomadaire par e-mail"
             subtitle="Recevoir un e-mail tous les lundis avec le résumé de vos implants posés."
-            control={<Toggle checked={emailNotifs} onChange={() => setEmailNotifs(!emailNotifs)} />}
+            control={<Toggle checked={emailNotifs} onChange={() => { const v = !emailNotifs; setEmailNotifs(v); localStorage.setItem('app-notif-email', v); }} />}
             last
           />
         </Card>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <Button leading={<Icon name="check" size={14} />} onClick={() => push('Préférences enregistrées', { tone: 'success' })}>Enregistrer les préférences</Button>
+          <Button leading={<Icon name="check" size={14} />} onClick={() => {
+            localStorage.setItem('app-theme', theme);
+            localStorage.setItem('app-density', density);
+            localStorage.setItem('app-notif-email', emailNotifs);
+            localStorage.setItem('app-notif-stock', stockAlerts);
+            push('Préférences enregistrées', { tone: 'success' });
+          }}>Enregistrer les préférences</Button>
         </div>
       </div>
     </div>

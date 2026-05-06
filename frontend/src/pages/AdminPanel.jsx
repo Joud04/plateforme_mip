@@ -4,13 +4,18 @@ import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, IconButton, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
+const STATUS_LABEL = { ouvert: 'Ouvert', en_cours: 'En cours', resolu: 'Résolu', ferme: 'Fermé' };
+const STATUS_TONE  = { ouvert: 'info', en_cours: 'warn', resolu: 'accent', ferme: 'default' };
+
 export default function AdminPanel({ onOpenCmdK }) {
   const { push } = useToast();
   const [activeTab, setActiveTab] = useState('utilisateurs');
   const [users, setUsers] = useState([]);
   const [implants, setImplants] = useState([]);
+  const [tickets, setTickets] = useState([]);
   const [newImplant, setNewImplant] = useState({ reference: '', summary: '', EAN14: '' });
   const [loading, setLoading] = useState(true);
+  const [responseDraft, setResponseDraft] = useState({});  // { ticketId: 'texte de réponse' }
 
   const fetchAdminData = async () => {
     setLoading(true);
@@ -18,9 +23,10 @@ export default function AdminPanel({ onOpenCmdK }) {
       const token = localStorage.getItem('token');
       const headers = { 'Authorization': `Bearer ${token}` };
 
-      const [resUsers, resImplants] = await Promise.all([
+      const [resUsers, resImplants, resTickets] = await Promise.all([
         fetch(`${API_URL}/api/admin/users`, { credentials: 'include', headers }),
         fetch(`${API_URL}/api/admin/implants`, { credentials: 'include', headers }),
+        fetch(`${API_URL}/api/admin/tickets`, { credentials: 'include', headers }),
       ]);
 
       if (resUsers.ok && resImplants.ok) {
@@ -29,10 +35,33 @@ export default function AdminPanel({ onOpenCmdK }) {
       } else {
         push('Accès refusé. Droits administrateur requis.', { tone: 'danger' });
       }
+      // Tickets : route 503 si migration tickets non appliquée — silencieux
+      if (resTickets.ok) setTickets(await resTickets.json());
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // 🎫 Mettre à jour un ticket (statut + réponse admin)
+  const updateTicket = async (ticketId, payload) => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/tickets/${ticketId}`, {
+        credentials: 'include',
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        push('Ticket mis à jour.', { tone: 'success' });
+        fetchAdminData();
+      } else {
+        push("Échec de la mise à jour.", { tone: 'danger' });
+      }
+    } catch (err) {
+      console.error(err);
     }
   };
 
@@ -128,6 +157,7 @@ export default function AdminPanel({ onOpenCmdK }) {
           {[
             { k: 'utilisateurs', label: 'Comptes utilisateurs', icon: 'users' },
             { k: 'catalogue',    label: 'Catalogue global',     icon: 'database' },
+            { k: 'tickets',      label: `Tickets${tickets.filter(t=>t.status==='ouvert').length>0 ? ' ('+tickets.filter(t=>t.status==='ouvert').length+')' : ''}`, icon: 'help' },
           ].map((t) => (
             <button key={t.k} onClick={() => setActiveTab(t.k)} style={{
               padding: '6px 12px', borderRadius: 6, border: 'none', cursor: 'pointer',
@@ -145,6 +175,67 @@ export default function AdminPanel({ onOpenCmdK }) {
 
         {loading ? (
           <Card style={{ padding: 60, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement des données…</Card>
+        ) : activeTab === 'tickets' ? (
+          <Card padded={false}>
+            {tickets.length === 0 ? (
+              <div style={{ padding: 60, textAlign: 'center', color: 'var(--ink-3)' }}>
+                Aucun ticket pour le moment.
+              </div>
+            ) : tickets.map((t, i) => (
+              <div key={t.id} style={{ padding: 18, borderBottom: i === tickets.length - 1 ? 'none' : '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 12 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: 500 }}>{t.subject}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 2 }}>
+                      <span className="mono">#{t.id}</span> · {t.username || 'Utilisateur'} ({t.email}) · {new Date(t.datetime_insert).toLocaleString('fr-FR')}
+                    </div>
+                  </div>
+                  <Badge tone={STATUS_TONE[t.status] || 'default'} dot>{STATUS_LABEL[t.status] || t.status}</Badge>
+                  <Badge tone="default">{t.type}</Badge>
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-2)', whiteSpace: 'pre-wrap', padding: '8px 0', borderTop: '1px solid var(--border)' }}>
+                  {t.message}
+                </div>
+                {t.admin_response && (
+                  <div style={{ marginTop: 8, padding: 10, background: 'var(--accent-bg)', borderRadius: 6, fontSize: 12.5, borderLeft: '3px solid var(--accent)' }}>
+                    <div style={{ fontWeight: 500, color: 'var(--accent)', marginBottom: 4 }}>Réponse :</div>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{t.admin_response}</div>
+                  </div>
+                )}
+                <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                  <textarea
+                    rows={2}
+                    placeholder="Répondre à l'utilisateur…"
+                    value={responseDraft[t.id] !== undefined ? responseDraft[t.id] : (t.admin_response || '')}
+                    onChange={(e) => setResponseDraft({ ...responseDraft, [t.id]: e.target.value })}
+                    style={{
+                      flex: 1, padding: '8px 10px',
+                      background: 'var(--surface)', color: 'var(--ink-1)',
+                      border: '1px solid var(--border-2)', borderRadius: 7,
+                      fontSize: 12.5, fontFamily: 'inherit', resize: 'vertical', outline: 'none',
+                    }}
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <Button
+                      size="sm"
+                      onClick={() => updateTicket(t.id, { admin_response: responseDraft[t.id] !== undefined ? responseDraft[t.id] : t.admin_response, status: 'resolu' })}
+                      leading={<Icon name="check" size={12} />}
+                    >Résolu</Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => updateTicket(t.id, { admin_response: responseDraft[t.id] !== undefined ? responseDraft[t.id] : t.admin_response, status: 'en_cours' })}
+                    >En cours</Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => updateTicket(t.id, { status: 'ferme' })}
+                    >Fermer</Button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </Card>
         ) : activeTab === 'utilisateurs' ? (
           <Card padded={false}>
             <div style={{

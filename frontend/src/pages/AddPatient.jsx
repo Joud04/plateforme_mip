@@ -16,6 +16,9 @@ export default function AddPatient({ onOpenCmdK }) {
     date_naissance: '',
     email: '',
     telephone: '',
+    adresse: '',
+    ville: '',
+    code_postal: '',
   });
 
   const handleChange = (e) => {
@@ -146,6 +149,21 @@ export default function AddPatient({ onOpenCmdK }) {
               <div>
                 <label style={labelStyle}>Téléphone</label>
                 <Input type="tel" name="telephone" value={formData.telephone} onChange={handleChange} placeholder="06 12 34 56 78" leading={<Icon name="phone" size={14} />} />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label style={labelStyle}>Adresse</label>
+                <Input name="adresse" value={formData.adresse} onChange={handleChange} placeholder="12 rue de la Paix" leading={<Icon name="home" size={14} />} />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Ville</label>
+                <Input name="ville" value={formData.ville} onChange={handleChange} placeholder="Paris" />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Code postal</label>
+                <Input name="code_postal" value={formData.code_postal} onChange={handleChange} placeholder="75002" />
               </div>
             </div>
 

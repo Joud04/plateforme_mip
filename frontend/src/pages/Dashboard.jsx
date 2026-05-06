@@ -1,13 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar, CartesianGrid } from 'recharts';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Sparkline } from '../components/primitives';
+import { Button, Card, Sparkline, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 export default function Dashboard({ onOpenCmdK }) {
   const navigate = useNavigate();
+  const { push } = useToast();
   const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0, totalReferences: 0, totalUnits: 0 });
   const [recentPatients, setRecentPatients] = useState([]);
   const [posesMensuelles, setPosesMensuelles] = useState([]);
@@ -61,6 +64,69 @@ export default function Dashboard({ onOpenCmdK }) {
   const sparkPatients = [12, 18, 14, 22, 26, 24, 30, 28, 32, 36, 34, 38, 42, 40];
   const sparkStock = [22, 18, 19, 16, 14, 12, 14, 13, 11, 10, 12, 14, 13, 14];
 
+  // 📥 Export PDF du rapport synthétique (KPIs + top implants + poses mensuelles)
+  const exporterRapport = () => {
+    if (chargement) {
+      push('Données encore en chargement, réessayez dans un instant.', { tone: 'warn' });
+      return;
+    }
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const dateExport = new Date().toLocaleString('fr-FR');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text("Rapport d'activité — My Implant Passport", 14, 18);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(100);
+    doc.text(`Édité le ${dateExport} · ${role} : ${displayName}`, 14, 24);
+    doc.setTextColor(0);
+
+    autoTable(doc, {
+      startY: 32,
+      head: [['Indicateur', 'Valeur']],
+      body: [
+        ['Patients suivis', String(stats.patientsTotal)],
+        ['Références biomatériaux', String(stats.totalReferences)],
+        ['Unités totales en stock', String(stats.totalUnits)],
+        ['Stock critique (≤ 5 unités)', String(stats.stockCritique)],
+      ],
+      styles: { fontSize: 10, cellPadding: 3 },
+      headStyles: { fillColor: [40, 80, 70], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 247, 246] },
+    });
+
+    if (posesMensuelles.length > 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.text("Poses d'implants — 12 derniers mois", 14, doc.lastAutoTable.finalY + 12);
+      autoTable(doc, {
+        startY: doc.lastAutoTable.finalY + 16,
+        head: [['Mois', 'Nombre de poses']],
+        body: posesMensuelles.map((p) => [p.mois, String(p.poses)]),
+        styles: { fontSize: 10, cellPadding: 2.5 },
+        headStyles: { fillColor: [40, 80, 70], textColor: 255 },
+      });
+    }
+
+    if (topImplants.length > 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.text("Top 5 références posées", 14, doc.lastAutoTable.finalY + 12);
+      autoTable(doc, {
+        startY: doc.lastAutoTable.finalY + 16,
+        head: [['Référence', 'Description', 'Poses']],
+        body: topImplants.map((t) => [t.reference || '—', (t.summary || '').slice(0, 60), String(t.nombre)]),
+        styles: { fontSize: 10, cellPadding: 2.5 },
+        headStyles: { fillColor: [40, 80, 70], textColor: 255 },
+      });
+    }
+
+    doc.save(`rapport-${new Date().toISOString().slice(0, 10)}.pdf`);
+    push("Rapport PDF généré.", { tone: 'success' });
+  };
+
   const today = new Date();
   const dayLabel = today.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -72,7 +138,7 @@ export default function Dashboard({ onOpenCmdK }) {
         subtitle={`${dayLabel} · ${role}`}
         actions={
           <>
-            <Button variant="secondary" leading={<Icon name="download" size={14} />}>Exporter</Button>
+            <Button variant="secondary" leading={<Icon name="download" size={14} />} onClick={exporterRapport}>Exporter</Button>
             <Button variant="secondary" leading={<Icon name="scan" size={14} />} onClick={() => navigate('/scanner-implant')}>Scanner</Button>
             <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-patient')}>Nouveau patient</Button>
           </>
