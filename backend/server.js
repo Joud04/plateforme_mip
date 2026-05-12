@@ -426,16 +426,20 @@ app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, audit('admin_d
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 🔒 Téléchargement de document : protégé par JWT.
+// 🔒 Téléchargement de document : protégé par JWT + autorisation par dossier patient (HDS).
 //    Token lu depuis : cookie httpOnly (par défaut, navigateur), header Authorization, ou query ?token=
 //    (le query reste utilisé en fallback pour les <a href> qui ne peuvent pas porter Authorization
 //     en cross-origin sans credentials — utiliser exclusivement en interne).
-app.get('/uploads/:filename', audit('view_document', 'document', req => req.params.filename), (req, res) => {
+//    🛡️ HDS : on vérifie que le user connecté a bien le droit de voir CE document précis
+//    (admin, OU docteur lié au patient via patient_allx_doctor, OU le patient lui-même).
+//    Empêche un docteur authentifié de télécharger un document d'un autre cabinet en devinant le nom.
+app.get('/uploads/:filename', audit('view_document', 'document', req => req.params.filename), async (req, res) => {
     const token = lireToken(req) || req.query.token;
     if (!token) return res.status(401).send("Authentification requise.");
 
+    let decoded;
     try {
-        jwt.verify(token, SECRET_KEY);
+        decoded = jwt.verify(token, SECRET_KEY);
     } catch {
         return res.status(403).send("Jeton invalide ou expiré.");
     }
@@ -446,7 +450,45 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
         return res.status(400).send("Nom de fichier invalide.");
     }
 
-    res.sendFile(path.join(__dirname, 'uploads', filename));
+    try {
+        // 🔍 Récupérer la pose à laquelle le document est attaché (s'il existe en BDD)
+        const docUrl = `/uploads/${filename}`;
+        const [poses] = await pool.query(
+            'SELECT f_syspatient, f_sysdoctor FROM patient_allx_implant WHERE attached_doc_url = ? LIMIT 1',
+            [docUrl]
+        );
+        // ⚠️ Aucune pose ne référence ce fichier : on refuse (fichier orphelin ou ré-utilisation de nom)
+        if (poses.length === 0) {
+            return res.status(404).send("Document introuvable.");
+        }
+        const { f_syspatient: ownerPatient, f_sysdoctor: ownerDoctor } = poses[0];
+
+        // Admin : tout est autorisé
+        const isAdminUser = !decoded.f_sysdoctor && !decoded.f_syspatient;
+        if (!isAdminUser) {
+            // Patient : ne peut voir que ses propres documents
+            if (decoded.f_syspatient && decoded.f_syspatient !== ownerPatient) {
+                return res.status(403).send("Accès refusé.");
+            }
+            // Docteur : doit être le poseur OU lié au patient
+            if (decoded.f_sysdoctor) {
+                if (decoded.f_sysdoctor !== ownerDoctor) {
+                    const [link] = await pool.query(
+                        'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
+                        [ownerPatient, decoded.f_sysdoctor]
+                    );
+                    if (link.length === 0) {
+                        return res.status(403).send("Accès refusé.");
+                    }
+                }
+            }
+        }
+
+        res.sendFile(path.join(__dirname, 'uploads', filename));
+    } catch (err) {
+        console.error("Erreur autorisation /uploads :", err);
+        res.status(500).send("Erreur serveur.");
+    }
 });
 
 // 🐍 Lance le script Python verify_document.py et retourne le JSON parsé.
@@ -507,15 +549,53 @@ function lancerVerifDocument({ filePath, type, batch, expiry, ref, tooth }) {
     });
 }
 
+// 🛡️ Upload restreint : seuls les documents médicaux (PDF + images) sont acceptés,
+//    taille plafonnée à 10 Mo pour éviter le DoS disque/mémoire.
+const EXTENSIONS_AUTORISEES = new Set(['.pdf', '.jpg', '.jpeg', '.png']);
+const MIMES_AUTORISES = new Set([
+    'application/pdf',
+    'image/jpeg', 'image/jpg',
+    'image/png',
+]);
+
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        cb(null, 'uploads/'); 
+        cb(null, 'uploads/');
     },
     filename: (req, file, cb) => {
-        cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + path.extname(file.originalname));
+        // Extension préservée mais normalisée en minuscule pour rester dans la whitelist
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        cb(null, Date.now() + '-' + Math.round(Math.random() * 1E9) + ext);
     }
 });
-const upload = multer({ storage: storage });
+
+const upload = multer({
+    storage,
+    limits: { fileSize: 10 * 1024 * 1024, files: 1 }, // 10 Mo, 1 seul fichier
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const mime = (file.mimetype || '').toLowerCase();
+        if (!EXTENSIONS_AUTORISEES.has(ext) || !MIMES_AUTORISES.has(mime)) {
+            const err = new Error("Format non autorisé. Acceptés : PDF, JPG, PNG.");
+            err.status = 400;
+            err.code = 'INVALID_FILE_TYPE';
+            return cb(err, false);
+        }
+        cb(null, true);
+    },
+});
+
+// 🧼 Échappe les caractères HTML pour empêcher l'injection dans les emails sortants.
+//    Les valeurs viennent souvent du formulaire docteur ou de la BDD — on ne fait jamais confiance.
+function escapeHtml(s) {
+    if (s == null) return '';
+    return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 // Route pour uploader un document de traçabilité
 //    Le document est attaché à une POSE EXISTANTE (ligne patient_allx_implant) du patient,
@@ -622,8 +702,8 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
                     to: patient[0].email,
                     subject: "Un nouveau document a été ajouté à votre dossier",
                     html: `
-                        <p>Bonjour ${patient[0].first_name || ''} ${patient[0].last_name || ''},</p>
-                        <p>Un nouveau document de type <strong>${type_document || 'document médical'}</strong>
+                        <p>Bonjour ${escapeHtml(patient[0].first_name)} ${escapeHtml(patient[0].last_name)},</p>
+                        <p>Un nouveau document de type <strong>${escapeHtml(type_document || 'document médical')}</strong>
                            vient d'être ajouté à votre dossier sur My Implant Passport.</p>
                         <p>Vous pouvez le consulter en vous connectant à votre espace patient.</p>
                         <p style="color: #888; font-size: 12px;">Email automatique — merci de ne pas répondre.</p>
@@ -645,7 +725,11 @@ app.get('/', (req, res) => {
     res.send("Serveur Backend opérationnel");
 });
 
-app.get('/api/test-db', async (req, res) => {
+// 🔒 /api/test-db : route de debug — réservée admin (en prod elle est désactivée).
+//    Avant : exposée publiquement, permettait à un attaquant de tester la santé MySQL.
+//    Préférer /api/health (pas de stack DB exposée).
+app.get('/api/test-db', authenticateToken, isAdmin, async (req, res) => {
+    if (IS_PRODUCTION) return res.status(404).json({ message: "Route inactive." });
     try {
         const [rows] = await pool.query('SELECT 1 + 1 AS solution');
         res.json({ message: "Connexion à MySQL réussie", resultat: rows[0].solution });
@@ -749,12 +833,12 @@ app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'),
                 to: email,
                 subject: "Activation de votre espace patient — My Implant Passport",
                 html: `
-                    <p>Bonjour ${prenom || ''} ${nom || ''},</p>
+                    <p>Bonjour ${escapeHtml(prenom)} ${escapeHtml(nom)},</p>
                     <p>Votre praticien a créé votre dossier sur My Implant Passport.</p>
                     <p>Pour activer votre espace personnel, rendez-vous sur la page d'inscription
                        et utilisez le code unique ci-dessous :</p>
                     <p style="font-size: 22px; font-family: monospace; letter-spacing: 4px; padding: 14px; background: #f3f5f4; text-align: center; border-radius: 8px;">
-                        <strong>${codeActivation}</strong>
+                        <strong>${escapeHtml(codeActivation)}</strong>
                     </p>
                     <p>Ce code est strictement personnel et ne doit pas être partagé.</p>
                     <p style="color: #888; font-size: 12px;">Email automatique — merci de ne pas répondre.</p>
@@ -1623,6 +1707,14 @@ app.use((err, req, res, next) => {
     // CORS bloqué
     if (err.message && err.message.includes('CORS')) {
         return res.status(403).json({ message: "Origine non autorisée." });
+    }
+    // Multer : fichier trop gros
+    if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ message: "Fichier trop volumineux (10 Mo maximum)." });
+    }
+    // Multer : type non autorisé (renvoyé par notre fileFilter)
+    if (err.code === 'INVALID_FILE_TYPE') {
+        return res.status(400).json({ message: err.message });
     }
 
     console.error("Erreur non capturée:", err);
