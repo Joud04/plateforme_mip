@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, useToast } from '../components/primitives';
+import { Button, Card, Input, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
@@ -10,71 +10,117 @@ export default function AjouterDocuments({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
   const [patients, setPatients] = useState([]);
-  const [poses, setPoses] = useState([]);
-  const [posesLoading, setPosesLoading] = useState(false);
-  const [formData, setFormData] = useState({ id_patient: '', pose_id: '', type_document: 'Certificat de Lot' });
+  const [implants, setImplants] = useState([]);
+  const [formData, setFormData] = useState({
+    id_patient: '',
+    type_document: 'Certificat de Lot',
+    // Champs de la pose à créer
+    f_sysimplant: '',
+    batch_number: '',
+    expiry_date: '',
+    tooth_palmer_number: '',
+    date_treatment: new Date().toISOString().slice(0, 10),
+  });
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [verification, setVerification] = useState(null);
 
-  useEffect(() => {
-    const fetchPatients = async () => {
-      try {
-        const token = localStorage.getItem('token');
-        const res = await fetch(`${API_URL}/api/patients`, {
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        });
-        if (res.ok) setPatients(await res.json());
-      } catch (err) {
-        console.error('Erreur chargement patients', err);
-      }
-    };
-    fetchPatients();
-  }, []);
+  // 🔍 Combobox implant : recherche + dropdown filtré
+  const [implantQuery, setImplantQuery] = useState('');
+  const [implantOpen, setImplantOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const comboRef = useRef(null);
 
-  // Charge les poses du patient sélectionné — exclut les anciennes lignes "Doc importé"
   useEffect(() => {
-    if (!formData.id_patient) {
-      setPoses([]);
-      return;
-    }
-    const fetchPoses = async () => {
-      setPosesLoading(true);
+    const charger = async () => {
       try {
         const token = localStorage.getItem('token');
-        const res = await fetch(`${API_URL}/api/patients/${formData.id_patient}`, {
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const vraiePoses = (data.implants || []).filter(p => p.comment !== 'Doc importé');
-          setPoses(vraiePoses);
-          setFormData(prev => ({ ...prev, pose_id: '' }));
+        const headers = { 'Authorization': `Bearer ${token}` };
+        const [resP, resB] = await Promise.all([
+          fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
+        ]);
+        if (resP.ok) setPatients(await resP.json());
+        if (resB.ok) {
+          // 🩺 Liste unique des implants au catalogue du cabinet
+          const data = await resB.json();
+          const uniques = Array.from(new Map(data.map((m) => [m.implant_id, m])).values()).filter((m) => m.implant_id);
+          setImplants(uniques);
         }
       } catch (err) {
-        console.error('Erreur chargement poses', err);
-      } finally {
-        setPosesLoading(false);
+        console.error('Erreur chargement initial', err);
       }
     };
-    fetchPoses();
-  }, [formData.id_patient]);
+    charger();
+  }, []);
+
+  // 🪄 Quand on choisit un implant, pré-remplir n° de lot et date de péremption depuis le stock (si dispo).
+  const onImplantChange = (id) => {
+    const imp = implants.find((m) => String(m.implant_id) === String(id));
+    setFormData((prev) => ({
+      ...prev,
+      f_sysimplant: id,
+      batch_number: imp?.lot || prev.batch_number,
+      expiry_date: imp?.peremption ? String(imp.peremption).slice(0, 10) : prev.expiry_date,
+    }));
+    setImplantQuery(imp ? `${imp.reference_implant} · ${(imp.description || '').slice(0, 40)}` : '');
+    setImplantOpen(false);
+  };
+
+  // 🔍 Filtrage local des implants — match sur référence, description, EAN14, famille
+  const implantsFiltres = useMemo(() => {
+    const q = implantQuery.trim().toLowerCase();
+    if (!q) return implants.slice(0, 60);
+    return implants
+      .filter((m) => {
+        const hay = [m.reference_implant, m.description, m.EAN14, m.famille].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      })
+      .slice(0, 60);
+  }, [implantQuery, implants]);
+
+  // Ferme le dropdown si on clique en dehors du combobox
+  useEffect(() => {
+    const onClickOutside = (e) => {
+      if (comboRef.current && !comboRef.current.contains(e.target)) setImplantOpen(false);
+    };
+    if (implantOpen) document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, [implantOpen]);
+
+  // 📄 Type "Fiche de Pose" = nouvelle pose d'implant à enregistrer (champs requis).
+  //    Autres types = document général attaché au dossier patient (champs implant masqués).
+  const requiertChampsImplant = formData.type_document === 'Fiche de Pose';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!fichier || !formData.id_patient || !formData.pose_id) {
-      push('Veuillez sélectionner un patient, un implant et un fichier', { tone: 'warn' });
+    if (!fichier) {
+      push('Veuillez sélectionner un fichier', { tone: 'warn' });
       return;
+    }
+    if (!formData.id_patient) {
+      push('Veuillez sélectionner un patient', { tone: 'warn' });
+      return;
+    }
+    if (requiertChampsImplant) {
+      if (!formData.f_sysimplant || !formData.batch_number || !formData.expiry_date || !formData.tooth_palmer_number || !formData.date_treatment) {
+        push("Tous les champs de l'implant sont requis pour une Fiche de Pose", { tone: 'warn' });
+        return;
+      }
     }
     setIsUploading(true);
 
     const data = new FormData();
     data.append('fichier', fichier);
     data.append('id_patient', formData.id_patient);
-    data.append('pose_id', formData.pose_id);
     data.append('type_document', formData.type_document);
+    if (requiertChampsImplant) {
+      data.append('f_sysimplant', formData.f_sysimplant);
+      data.append('batch_number', formData.batch_number);
+      data.append('expiry_date', formData.expiry_date);
+      data.append('tooth_palmer_number', formData.tooth_palmer_number);
+      data.append('date_treatment', formData.date_treatment);
+    }
 
     try {
       const token = localStorage.getItem('token');
@@ -85,12 +131,12 @@ export default function AjouterDocuments({ onOpenCmdK }) {
         body: data,
       });
 
+      const respJson = await response.json().catch(() => ({}));
+
       if (response.ok) {
-        const data = await response.json().catch(() => ({}));
-        if (data.verification) {
-          setVerification(data.verification);
-          // Si vérification problématique, on reste sur la page pour montrer le détail.
-          if (data.verification.status === 'incoherent') {
+        if (respJson.verification) {
+          setVerification(respJson.verification);
+          if (respJson.verification.status === 'incoherent') {
             push("Document ajouté, mais incohérence détectée — vérifiez le détail.", { tone: 'warn' });
           } else {
             push('Document ajouté avec succès', { tone: 'success' });
@@ -101,7 +147,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
           navigate('/tracabilite');
         }
       } else {
-        push("Erreur lors de l'envoi", { tone: 'danger' });
+        push(respJson.message || "Erreur lors de l'envoi", { tone: 'danger' });
       }
     } catch (error) {
       console.error('Erreur réseau', error);
@@ -125,7 +171,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
       <PageHeader
         breadcrumbs={['Traçabilité', 'Ajouter un document']}
         title="Ajouter un document de traçabilité"
-        subtitle="Importez un PDF, certificat de lot ou fiche de pose au dossier d'un patient"
+        subtitle="Renseignez l'implant posé et importez le document associé"
         actions={<Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate(-1)}>Retour</Button>}
       />
 
@@ -171,42 +217,151 @@ export default function AjouterDocuments({ onOpenCmdK }) {
             </div>
 
             <div style={{ marginBottom: 18 }}>
-              <label style={labelStyle}>Implant concerné</label>
-              <select
-                value={formData.pose_id}
-                onChange={(e) => setFormData({ ...formData, pose_id: e.target.value })}
-                required
-                disabled={!formData.id_patient || posesLoading}
-                style={selectStyle}
-              >
-                <option value="">
-                  {!formData.id_patient ? '— Sélectionnez d\'abord un patient —'
-                    : posesLoading ? 'Chargement…'
-                    : poses.length === 0 ? 'Aucun implant pour ce patient'
-                    : '— Sélectionner un implant —'}
-                </option>
-                {poses.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.batch_number || 'Lot ?'} · dent {p.tooth_palmer_number || '?'} · {p.date_treatment ? new Date(p.date_treatment).toLocaleDateString('fr-FR') : 'date ?'}
-                  </option>
-                ))}
+              <label style={labelStyle}>Type de document</label>
+              <select value={formData.type_document} onChange={(e) => setFormData({ ...formData, type_document: e.target.value })} style={selectStyle}>
+                <option value="Fiche de Pose">Fiche de Pose</option>
+                <option value="Certificat de Lot">Certificat de Lot</option>
+                <option value="Carte Patient">Carte Patient d'Implant</option>
+                <option value="Autre">Autre document médical</option>
               </select>
-              {formData.id_patient && !posesLoading && poses.length === 0 && (
+              <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6, lineHeight: 1.45 }}>
+                {requiertChampsImplant
+                  ? "Renseignez les informations de l'implant posé ci-dessous."
+                  : "Document général attaché au dossier du patient — aucune information d'implant requise."}
+              </p>
+            </div>
+
+            {requiertChampsImplant && (
+            <>
+            <div style={{ marginBottom: 18 }} ref={comboRef}>
+              <label style={labelStyle}>Implant posé</label>
+              <div style={{ position: 'relative' }}>
+                <Input
+                  value={implantQuery}
+                  onChange={(e) => {
+                    setImplantQuery(e.target.value);
+                    setImplantOpen(true);
+                    setHighlight(0);
+                    // Si on modifie le texte, on invalide la sélection précédente
+                    if (formData.f_sysimplant) setFormData((prev) => ({ ...prev, f_sysimplant: '' }));
+                  }}
+                  onFocus={() => setImplantOpen(true)}
+                  onKeyDown={(e) => {
+                    if (!implantOpen) return;
+                    if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((h) => Math.min(h + 1, implantsFiltres.length - 1)); }
+                    else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
+                    else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const choisi = implantsFiltres[highlight];
+                      if (choisi) onImplantChange(choisi.implant_id);
+                    }
+                    else if (e.key === 'Escape') setImplantOpen(false);
+                  }}
+                  placeholder={implants.length === 0 ? 'Aucun implant en catalogue…' : 'Tapez une référence, description, EAN14…'}
+                  leading={<Icon name="search" size={14} />}
+                  disabled={implants.length === 0}
+                  autoComplete="off"
+                />
+                {implantOpen && implantsFiltres.length > 0 && (
+                  <div style={{
+                    position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0,
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border-2)', borderRadius: 8,
+                    boxShadow: 'var(--shadow-pop)',
+                    zIndex: 100,
+                    maxHeight: 240, overflowY: 'auto',
+                  }}>
+                    {implantsFiltres.map((m, i) => (
+                      <button
+                        type="button"
+                        key={m.implant_id}
+                        onClick={() => onImplantChange(m.implant_id)}
+                        onMouseEnter={() => setHighlight(i)}
+                        style={{
+                          display: 'flex', alignItems: 'center', gap: 10,
+                          width: '100%', padding: '9px 12px',
+                          border: 'none', background: i === highlight ? 'var(--surface-3)' : 'transparent',
+                          textAlign: 'left', cursor: 'pointer', fontSize: 13,
+                          borderBottom: '1px solid var(--border)',
+                        }}
+                      >
+                        <span className="mono" style={{ fontWeight: 500, color: 'var(--ink-1)', minWidth: 90 }}>{m.reference_implant}</span>
+                        <span style={{ flex: 1, color: 'var(--ink-2)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {m.description || '—'}
+                        </span>
+                        {m.EAN14 && (
+                          <span className="mono" style={{ fontSize: 11, color: 'var(--ink-4)' }}>{m.EAN14}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {implantOpen && implantQuery && implantsFiltres.length === 0 && (
+                  <div style={{
+                    position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0,
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border-2)', borderRadius: 8,
+                    boxShadow: 'var(--shadow-pop)',
+                    zIndex: 100, padding: 14,
+                    fontSize: 12.5, color: 'var(--ink-3)', textAlign: 'center',
+                  }}>
+                    Aucun implant ne correspond à « {implantQuery} ».
+                  </div>
+                )}
+              </div>
+              {implants.length === 0 && (
                 <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>
-                  Ajoutez d'abord une pose d'implant pour ce patient avant d'y attacher un document.
+                  Aucun implant dans votre catalogue. Ajoutez d'abord un lot depuis la page Biomatériaux.
                 </p>
               )}
             </div>
 
-            <div style={{ marginBottom: 18 }}>
-              <label style={labelStyle}>Type de document</label>
-              <select value={formData.type_document} onChange={(e) => setFormData({ ...formData, type_document: e.target.value })} style={selectStyle}>
-                <option value="Certificat de Lot">Certificat de Lot</option>
-                <option value="Fiche de Pose">Fiche de Pose</option>
-                <option value="Carte Patient">Carte Patient d'Implant</option>
-                <option value="Autre">Autre document médical</option>
-              </select>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
+              <div>
+                <label style={labelStyle}>N° de lot</label>
+                <Input
+                  value={formData.batch_number}
+                  onChange={(e) => setFormData({ ...formData, batch_number: e.target.value })}
+                  placeholder="LOT-2026-001"
+                  required
+                />
+              </div>
+              <div>
+                <label style={labelStyle}>Péremption</label>
+                <Input
+                  type="date"
+                  value={formData.expiry_date}
+                  onChange={(e) => setFormData({ ...formData, expiry_date: e.target.value })}
+                  required
+                />
+              </div>
             </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
+              <div>
+                <label style={labelStyle}>Dent (palmer)</label>
+                <Input
+                  type="number"
+                  min="1"
+                  max="48"
+                  value={formData.tooth_palmer_number}
+                  onChange={(e) => setFormData({ ...formData, tooth_palmer_number: e.target.value })}
+                  placeholder="Ex: 14"
+                  required
+                />
+              </div>
+              <div>
+                <label style={labelStyle}>Date de la pose</label>
+                <Input
+                  type="date"
+                  value={formData.date_treatment}
+                  onChange={(e) => setFormData({ ...formData, date_treatment: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            </>
+            )}
 
             <div style={{
               marginBottom: 24,

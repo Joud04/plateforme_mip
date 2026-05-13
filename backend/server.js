@@ -204,6 +204,7 @@ const featureFlags = {
     auditLogTable: false,       // table audit_log (audit_log.sql) — HDS
     docVerification: false,     // colonne patient_allx_implant.doc_verification (doc_verification.sql)
     patientInvitations: false,  // table patient_invitations (2026-05-13_patient_invitations.sql) — lien magique
+    patientDocuments: false,    // table patient_documents (2026-05-13_patient_documents.sql) — docs hors pose
 };
 
 async function detecterColonne(table, colonne) {
@@ -228,6 +229,7 @@ async function detecterTable(table) {
     featureFlags.auditLogTable         = await detecterTable('audit_log');
     featureFlags.docVerification       = await detecterColonne('patient_allx_implant', 'doc_verification');
     featureFlags.patientInvitations    = await detecterTable('patient_invitations');
+    featureFlags.patientDocuments      = await detecterTable('patient_documents');
 
     const desactivees = Object.entries(featureFlags).filter(([, v]) => !v).map(([k]) => k);
     if (desactivees.length > 0) {
@@ -459,17 +461,31 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
     }
 
     try {
-        // 🔍 Récupérer la pose à laquelle le document est attaché (s'il existe en BDD)
+        // 🔍 Récupérer le propriétaire (patient/docteur) du document :
+        //    d'abord depuis les poses (patient_allx_implant), sinon depuis patient_documents.
         const docUrl = `/uploads/${filename}`;
+        let ownerPatient = null;
+        let ownerDoctor = null;
         const [poses] = await pool.query(
             'SELECT f_syspatient, f_sysdoctor FROM patient_allx_implant WHERE attached_doc_url = ? LIMIT 1',
             [docUrl]
         );
-        // ⚠️ Aucune pose ne référence ce fichier : on refuse (fichier orphelin ou ré-utilisation de nom)
-        if (poses.length === 0) {
+        if (poses.length > 0) {
+            ownerPatient = poses[0].f_syspatient;
+            ownerDoctor  = poses[0].f_sysdoctor;
+        } else if (featureFlags.patientDocuments) {
+            const [docs] = await pool.query(
+                'SELECT f_syspatient, f_sysdoctor FROM patient_documents WHERE attached_doc_url = ? LIMIT 1',
+                [docUrl]
+            );
+            if (docs.length > 0) {
+                ownerPatient = docs[0].f_syspatient;
+                ownerDoctor  = docs[0].f_sysdoctor;
+            }
+        }
+        if (ownerPatient === null) {
             return res.status(404).send("Document introuvable.");
         }
-        const { f_syspatient: ownerPatient, f_sysdoctor: ownerDoctor } = poses[0];
 
         // Admin : tout est autorisé
         const isAdminUser = !decoded.f_sysdoctor && !decoded.f_syspatient;
@@ -605,12 +621,17 @@ function escapeHtml(s) {
         .replace(/'/g, '&#39;');
 }
 
-// Route pour uploader un document de traçabilité
-//    Le document est attaché à une POSE EXISTANTE (ligne patient_allx_implant) du patient,
-//    pas à un implant arbitraire du catalogue. Le frontend doit fournir pose_id.
+// Route pour uploader un document de traçabilité.
+//    Deux modes possibles :
+//      - Mode "nouvelle pose" (par défaut) : le formulaire fournit les champs d'une pose
+//        (f_sysimplant, batch_number, expiry_date, tooth_palmer_number, date_treatment).
+//        On crée la ligne patient_allx_implant et on y attache le document.
+//      - Mode "pose existante" : si pose_id est fourni, on attache le doc à cette pose
+//        (utilisé depuis le dossier patient pour ajouter un doc sur une pose déjà créée).
 app.post('/api/upload-document', authenticateToken, audit('upload_document', 'patient', req => req.body?.id_patient), upload.single('fichier'), async (req, res) => {
     try {
-        const { id_patient, type_document, pose_id } = req.body;
+        const { id_patient, type_document, pose_id,
+                f_sysimplant, batch_number, expiry_date, tooth_palmer_number, date_treatment } = req.body;
         const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
 
         // 🛡️ Filtrage rôle : seul un docteur lié au patient (ou un admin) peut ajouter un document
@@ -630,30 +651,133 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
         if (!req.file) {
             return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
         }
-        if (!pose_id) {
-            return res.status(400).json({ message: "Veuillez sélectionner l'implant concerné." });
-        }
-
-        // 🛡️ Vérification que la pose appartient bien au patient
-        const [poses] = await pool.query(
-            'SELECT id FROM patient_allx_implant WHERE id = ? AND f_syspatient = ?',
-            [pose_id, id_patient]
-        );
-        if (poses.length === 0) {
-            return res.status(400).json({ message: "Implant introuvable pour ce patient." });
-        }
 
         const fileUrl = `/uploads/${req.file.filename}`;
-
-        // 🌟 UPDATE plutôt que INSERT : on attache le document à la pose existante
         const typeSafe = (type_document || 'Document').toString().slice(0, 100);
-        await pool.query(
-            `UPDATE patient_allx_implant
-             SET attached_doc_url = ?, attached_doc_datetime = NOW(),
-                 comment = ?, f_user_update = ?, datetime_update = NOW()
-             WHERE id = ? AND f_syspatient = ?`,
-            [fileUrl, typeSafe, userId, pose_id, id_patient]
-        );
+        let poseFinalId = null;
+
+        // 📄 Mode "document général" : type ≠ Fiche de Pose ET aucun champ pose fourni
+        //    → on stocke dans patient_documents (table dédiée), pas de pose créée.
+        const estFicheDePose = typeSafe === 'Fiche de Pose';
+        const aChampsPose = f_sysimplant || batch_number || expiry_date || tooth_palmer_number || date_treatment;
+        if (!pose_id && !estFicheDePose && !aChampsPose) {
+            if (!featureFlags.patientDocuments) {
+                return res.status(503).json({ message: "Stockage des documents non-pose non disponible (migration manquante)." });
+            }
+            // f_sysdoctor : pour un admin, on utilise le docteur lié au patient
+            let doctorId = sysdoctor;
+            if (!doctorId) {
+                const [linkDoc] = await pool.query(
+                    'SELECT f_sysdoctor FROM patient_allx_doctor WHERE f_syspatient = ? LIMIT 1',
+                    [id_patient]
+                );
+                doctorId = linkDoc.length > 0 ? linkDoc[0].f_sysdoctor : null;
+            }
+            if (!doctorId) {
+                return res.status(400).json({ message: "Aucun praticien associé à ce patient." });
+            }
+
+            await pool.query(
+                `INSERT INTO patient_documents
+                    (f_syspatient, f_sysdoctor, type_document, attached_doc_url, comment, f_user_insert, datetime_insert)
+                 VALUES (?, ?, ?, ?, ?, ?, NOW())`,
+                [id_patient, doctorId, typeSafe, fileUrl, typeSafe, userId]
+            );
+
+            // 📧 Notification email patient — non bloquant
+            try {
+                const [patient] = await pool.query('SELECT email, first_name, last_name FROM patients WHERE id = ?', [id_patient]);
+                if (patient.length > 0 && patient[0].email) {
+                    envoyerEmail({
+                        to: patient[0].email,
+                        subject: "Un nouveau document a été ajouté à votre dossier",
+                        html: `
+                            <p>Bonjour ${escapeHtml(patient[0].first_name)} ${escapeHtml(patient[0].last_name)},</p>
+                            <p>Un nouveau document de type <strong>${escapeHtml(typeSafe)}</strong> vient d'être ajouté à votre dossier sur My Implant Passport.</p>
+                            <p>Vous pouvez le consulter en vous connectant à votre espace patient.</p>
+                            <p style="color:#888;font-size:12px;">Email automatique — merci de ne pas répondre.</p>
+                        `,
+                    });
+                }
+            } catch (mailErr) { console.error("Erreur lookup patient pour notification email :", mailErr); }
+
+            return res.status(200).json({ message: "Document sauvegardé avec succès !", url: fileUrl, kind: 'general' });
+        }
+
+        if (pose_id) {
+            // 🛡️ Mode "pose existante" : vérification que la pose appartient bien au patient
+            const [poses] = await pool.query(
+                'SELECT id FROM patient_allx_implant WHERE id = ? AND f_syspatient = ?',
+                [pose_id, id_patient]
+            );
+            if (poses.length === 0) {
+                return res.status(400).json({ message: "Implant introuvable pour ce patient." });
+            }
+            poseFinalId = pose_id;
+
+            await pool.query(
+                `UPDATE patient_allx_implant
+                 SET attached_doc_url = ?, attached_doc_datetime = NOW(),
+                     comment = ?, f_user_update = ?, datetime_update = NOW()
+                 WHERE id = ? AND f_syspatient = ?`,
+                [fileUrl, typeSafe, userId, pose_id, id_patient]
+            );
+        } else {
+            // 🌟 Mode "nouvelle pose" : on crée la pose ET on y attache le document en une fois.
+            //    Tous les champs métier de la pose sont obligatoires pour avoir des données comparables OCR.
+            if (!f_sysimplant) {
+                return res.status(400).json({ message: "Veuillez sélectionner l'implant utilisé." });
+            }
+            if (!batch_number || !String(batch_number).trim()) {
+                return res.status(400).json({ message: "Numéro de lot requis." });
+            }
+            if (!expiry_date) {
+                return res.status(400).json({ message: "Date de péremption requise." });
+            }
+            if (!tooth_palmer_number) {
+                return res.status(400).json({ message: "Numéro de dent (palmer) requis." });
+            }
+            if (!date_treatment) {
+                return res.status(400).json({ message: "Date de la pose requise." });
+            }
+
+            // 🛡️ Vérification que l'implant choisi existe au catalogue
+            const [impCheck] = await pool.query('SELECT id FROM implants WHERE id = ? LIMIT 1', [f_sysimplant]);
+            if (impCheck.length === 0) {
+                return res.status(400).json({ message: "Implant introuvable au catalogue." });
+            }
+
+            // Création de la pose. f_sysdoctor : pour un admin, on utilise le docteur lié au patient.
+            let doctorId = sysdoctor;
+            if (!doctorId) {
+                const [linkDoc] = await pool.query(
+                    'SELECT f_sysdoctor FROM patient_allx_doctor WHERE f_syspatient = ? LIMIT 1',
+                    [id_patient]
+                );
+                doctorId = linkDoc.length > 0 ? linkDoc[0].f_sysdoctor : null;
+            }
+            if (!doctorId) {
+                return res.status(400).json({ message: "Aucun praticien associé à ce patient." });
+            }
+
+            const tooth = parseInt(tooth_palmer_number, 10);
+            if (!Number.isInteger(tooth) || tooth < 1 || tooth > 99) {
+                return res.status(400).json({ message: "Numéro de dent invalide." });
+            }
+
+            const [insertRes] = await pool.query(
+                `INSERT INTO patient_allx_implant
+                    (f_syspatient, f_sysimplant, batch_number, expiry_date, f_sysdoctor,
+                     tooth_palmer_number, date_treatment, comment,
+                     attached_doc_url, attached_doc_datetime,
+                     f_user_insert, datetime_insert, f_user_update, datetime_update)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?, NOW())`,
+                [id_patient, f_sysimplant, String(batch_number).trim(), expiry_date, doctorId,
+                 tooth, date_treatment, typeSafe,
+                 fileUrl, userId, userId]
+            );
+            poseFinalId = insertRes.insertId;
+        }
 
         // 🐍 Vérification automatique du document : lecture Python (texte natif PDF + OCR fallback)
         //    On compare avec les valeurs saisies sur la pose pour flagger les incohérences.
@@ -665,7 +789,7 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
                      FROM patient_allx_implant pi
                      LEFT JOIN implants i ON i.id = pi.f_sysimplant
                      WHERE pi.id = ?`,
-                    [pose_id]
+                    [poseFinalId]
                 );
                 const expected = poseInfo[0] || {};
                 // mysql2 retourne les DATE comme objets Date à minuit local — toISOString décale d'1h en zone +1.
