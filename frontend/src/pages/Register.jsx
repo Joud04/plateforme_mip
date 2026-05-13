@@ -9,6 +9,8 @@ export default function Register() {
   const { push } = useToast();
   const [errorMsg, setErrorMsg] = useState('');
 
+  // 🩺 Cette page ne gère plus que l'inscription Docteur.
+  //    Les patients reçoivent un lien magique (`/activate?token=...`) de leur praticien.
   const [formData, setFormData] = useState({
     username: '',
     email: '',
@@ -17,7 +19,6 @@ export default function Register() {
     civility: '1',
     medical_assoc_number: '',
     f_country: '1',
-    activation_code: '',
   });
 
   const handleChange = (e) => {
@@ -74,36 +75,19 @@ export default function Register() {
           </p>
 
           <form onSubmit={handleSubmit}>
-            <div style={{ marginBottom: 18 }}>
-              <label style={labelStyle}>Type de compte</label>
-              <select name="role" value={formData.role} onChange={handleChange} style={selectStyle}>
-                <option value="docteur">Praticien / Docteur</option>
-                <option value="patient">Patient</option>
-              </select>
+            <div style={{
+              background: 'var(--accent-bg)',
+              border: '1px solid var(--accent-border)',
+              borderRadius: 'var(--radius)',
+              padding: 12, marginBottom: 18,
+              fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.5,
+              display: 'flex', alignItems: 'center', gap: 8,
+            }}>
+              <Icon name="info" size={14} stroke="var(--accent)" />
+              <span>
+                Vous êtes patient ? Utilisez le lien d'activation envoyé par votre praticien.
+              </span>
             </div>
-
-            {formData.role === 'patient' && (
-              <div style={{
-                background: 'var(--accent-bg)',
-                border: '1px solid var(--accent-border)',
-                borderRadius: 'var(--radius)',
-                padding: 14, marginBottom: 18,
-              }}>
-                <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.5 }}>
-                  <Icon name="info" size={12} /> Pour activer votre espace, votre praticien vous a transmis un <strong>code d'activation unique</strong> par email.
-                </p>
-                <label style={labelStyle}>Code d'activation</label>
-                <Input
-                  name="activation_code"
-                  required
-                  value={formData.activation_code}
-                  onChange={(e) => setFormData({ ...formData, activation_code: e.target.value.toUpperCase() })}
-                  placeholder="Ex: K3M9F4P2"
-                  style={{ height: 40, fontFamily: 'var(--font-mono)', letterSpacing: 2 }}
-                  maxLength={8}
-                />
-              </div>
-            )}
 
             {formData.role === 'docteur' && (
               <div style={{
@@ -112,9 +96,9 @@ export default function Register() {
                 borderRadius: 'var(--radius)',
                 padding: 18, marginBottom: 18,
               }}>
-                <p style={{ margin: '0 0 14px', fontSize: 11, fontWeight: 500, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 14 }}>
                   Informations médicales
-                </p>
+                </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12, marginBottom: 14 }}>
                   <div>

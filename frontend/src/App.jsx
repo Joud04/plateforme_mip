@@ -21,6 +21,7 @@ import PatientDetail from './pages/PatientDetail';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Register from './pages/Register';
+import Activate from './pages/Activate';
 import AdminPanel from './pages/AdminPanel';
 import Feedback from './pages/Feedback';
 import Articles from './pages/Articles';
@@ -78,6 +79,7 @@ function App() {
           <Routes>
             <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
             <Route path="/register" element={<Register />} />
+            <Route path="/activate" element={<Activate />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="*" element={<Navigate to="/login" />} />

@@ -26,7 +26,8 @@ export default function AddPatient({ onOpenCmdK }) {
     setFormData({ ...formData, [name]: value });
   };
 
-  const [codeActivation, setCodeActivation] = useState(null);
+  // 🔑 Réponse d'invitation après création du patient : url du lien magique + date d'expiration.
+  const [invitation, setInvitation] = useState(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -44,9 +45,13 @@ export default function AddPatient({ onOpenCmdK }) {
       const data = await reponse.json();
       if (reponse.ok) {
         push('Patient ajouté avec succès', { tone: 'success' });
-        if (data.activation_code) {
-          // On affiche le code au docteur pour qu'il puisse le transmettre si l'email échoue
-          setCodeActivation({ code: data.activation_code, email: formData.email });
+        if (data.invitation_url) {
+          // On affiche le lien au docteur (utile si l'email n'arrive pas)
+          setInvitation({
+            url: data.invitation_url,
+            expires_at: data.invitation_expires_at,
+            email: formData.email,
+          });
         } else {
           navigate('/patients');
         }
@@ -80,33 +85,58 @@ export default function AddPatient({ onOpenCmdK }) {
       />
 
       <div className="page-fade" style={{ padding: 32 }}>
-        {codeActivation && (
+        {invitation && (
           <Card style={{ maxWidth: 760, marginBottom: 16, background: 'var(--accent-bg)', border: '1px solid var(--accent-border)' }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
               <div style={{ width: 38, height: 38, borderRadius: 9, background: 'var(--surface)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Icon name="check" size={18} />
               </div>
-              <div style={{ flex: 1 }}>
-                <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginBottom: 4 }}>Patient enregistré · Code d'activation généré</div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginBottom: 4 }}>
+                  Patient enregistré · Lien d'activation généré
+                </div>
                 <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: '0 0 12px', lineHeight: 1.5 }}>
-                  Un email a été envoyé à <strong>{codeActivation.email || 'l\'adresse renseignée'}</strong> avec le code ci-dessous.
-                  Si l'email n'est pas reçu, transmettez-le directement au patient.
+                  {invitation.email
+                    ? <>Un email contenant ce lien a été envoyé à <strong>{invitation.email}</strong>.</>
+                    : <>Aucun email renseigné — transmettez ce lien directement au patient.</>}
+                  {' '}Si l'email n'arrive pas, copiez-collez l'adresse ci-dessous.
                 </p>
                 <div className="mono" style={{
-                  fontSize: 22, letterSpacing: 4,
-                  padding: '12px 18px',
+                  fontSize: 12.5,
+                  padding: '12px 14px',
                   background: 'var(--surface)',
                   border: '1px dashed var(--accent-border)',
                   borderRadius: 8,
-                  textAlign: 'center', fontWeight: 600,
-                  color: 'var(--accent)',
-                  marginBottom: 12,
+                  marginBottom: 10,
+                  wordBreak: 'break-all',
+                  color: 'var(--ink-2)',
                 }}>
-                  {codeActivation.code}
+                  {invitation.url}
                 </div>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginBottom: 12 }}>
+                  Lien valable jusqu'au{' '}
+                  {invitation.expires_at
+                    ? new Date(invitation.expires_at).toLocaleString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                    : '—'}.
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Button onClick={() => navigate('/patients')} leading={<Icon name="check" size={13} />}>Terminer</Button>
-                  <Button variant="secondary" onClick={() => { navigator.clipboard.writeText(codeActivation.code); push('Code copié', { tone: 'success' }); }}>Copier le code</Button>
+                  <Button variant="secondary" onClick={() => { navigator.clipboard.writeText(invitation.url); push('Lien copié', { tone: 'success' }); }} leading={<Icon name="file" size={13} />}>
+                    Copier le lien
+                  </Button>
+                  {invitation.email && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        const subject = encodeURIComponent("Activation de votre espace patient — My Implant Passport");
+                        const body = encodeURIComponent(`Bonjour,\n\nVotre praticien a créé votre dossier sur My Implant Passport.\nPour activer votre espace patient, cliquez sur ce lien personnel :\n\n${invitation.url}\n\nCe lien expire le ${invitation.expires_at ? new Date(invitation.expires_at).toLocaleDateString('fr-FR') : 'sous 7 jours'}.`);
+                        window.location.href = `mailto:${invitation.email}?subject=${subject}&body=${body}`;
+                      }}
+                      leading={<Icon name="mail" size={13} />}
+                    >
+                      Renvoyer par email
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>

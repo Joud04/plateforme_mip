@@ -9,8 +9,6 @@ export default function Settings({ onOpenCmdK }) {
   const { push } = useToast();
   const [theme, setTheme] = useState(localStorage.getItem('app-theme') || 'light');
   const [density, setDensity] = useState(localStorage.getItem('app-density') || 'normal');
-  const [emailNotifs, setEmailNotifs] = useState(localStorage.getItem('app-notif-email') !== 'false');
-  const [stockAlerts, setStockAlerts] = useState(localStorage.getItem('app-notif-stock') !== 'false');
 
   const applyTheme = (next) => {
     setTheme(next);
@@ -80,18 +78,18 @@ export default function Settings({ onOpenCmdK }) {
         </Card>
 
         <Card>
-          <SectionTitle icon="bell" title="Notifications" />
+          <SectionTitle icon="shield-check" title="Sécurité" />
 
           <SettingRow
-            title="Alertes de stock critique"
-            subtitle="Recevoir une notification lorsque le stock d'un biomatériau passe sous 5 unités."
-            control={<Toggle checked={stockAlerts} onChange={() => { const v = !stockAlerts; setStockAlerts(v); localStorage.setItem('app-notif-stock', v); }} />}
+            title="Changer mon mot de passe"
+            subtitle="Modifier votre mot de passe depuis la page profil."
+            control={<Button variant="secondary" size="sm" leading={<Icon name="lock" size={12} />} onClick={() => navigate('/profil')}>Aller au profil</Button>}
           />
 
           <SettingRow
-            title="Résumé hebdomadaire par e-mail"
-            subtitle="Recevoir un e-mail tous les lundis avec le résumé de vos implants posés."
-            control={<Toggle checked={emailNotifs} onChange={() => { const v = !emailNotifs; setEmailNotifs(v); localStorage.setItem('app-notif-email', v); }} />}
+            title="Déconnexion de toutes les sessions"
+            subtitle="Conformité HDS — utilisez la déconnexion classique depuis le menu utilisateur."
+            control={<span style={{ fontSize: 12, color: 'var(--ink-3)' }}>Voir le menu utilisateur</span>}
             last
           />
         </Card>
@@ -100,8 +98,6 @@ export default function Settings({ onOpenCmdK }) {
           <Button leading={<Icon name="check" size={14} />} onClick={() => {
             localStorage.setItem('app-theme', theme);
             localStorage.setItem('app-density', density);
-            localStorage.setItem('app-notif-email', emailNotifs);
-            localStorage.setItem('app-notif-stock', stockAlerts);
             push('Préférences enregistrées', { tone: 'success' });
           }}>Enregistrer les préférences</Button>
         </div>
@@ -131,22 +127,3 @@ function SettingRow({ title, subtitle, control, last }) {
   );
 }
 
-function Toggle({ checked, onChange }) {
-  return (
-    <button type="button" onClick={onChange} style={{
-      width: 38, height: 22, borderRadius: 999,
-      background: checked ? 'var(--accent)' : 'var(--surface-3)',
-      border: '1px solid ' + (checked ? 'var(--accent)' : 'var(--border-2)'),
-      position: 'relative', cursor: 'pointer',
-      transition: 'background .15s, border-color .15s',
-    }}>
-      <span style={{
-        position: 'absolute', top: 1, left: checked ? 17 : 1,
-        width: 18, height: 18, borderRadius: 999,
-        background: 'var(--surface)',
-        boxShadow: 'var(--shadow-1)',
-        transition: 'left .15s',
-      }} />
-    </button>
-  );
-}

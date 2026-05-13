@@ -96,6 +96,12 @@ const schemas = {
     }),
     forgotPassword: z.object({ email: z.string().email().max(120) }),
     resetPassword: z.object({ token: z.string().min(10).max(2000), newPassword: motDePasseSchema }),
+    invitationConsume: z.object({
+        token: z.string().min(32).max(200),
+        username: z.string().min(2).max(80),
+        password: motDePasseSchema,
+    }),
+    invitationPreview: z.object({ token: z.string().min(32).max(200) }),
     patientCreate: z.object({
         prenom: z.string().min(1).max(80),
         nom: z.string().min(1).max(80),
@@ -197,6 +203,7 @@ const featureFlags = {
     articlesTable: false,       // table articles (articles.sql)
     auditLogTable: false,       // table audit_log (audit_log.sql) — HDS
     docVerification: false,     // colonne patient_allx_implant.doc_verification (doc_verification.sql)
+    patientInvitations: false,  // table patient_invitations (2026-05-13_patient_invitations.sql) — lien magique
 };
 
 async function detecterColonne(table, colonne) {
@@ -220,6 +227,7 @@ async function detecterTable(table) {
     featureFlags.articlesTable         = await detecterTable('articles');
     featureFlags.auditLogTable         = await detecterTable('audit_log');
     featureFlags.docVerification       = await detecterColonne('patient_allx_implant', 'doc_verification');
+    featureFlags.patientInvitations    = await detecterTable('patient_invitations');
 
     const desactivees = Object.entries(featureFlags).filter(([, v]) => !v).map(([k]) => k);
     if (desactivees.length > 0) {
@@ -774,10 +782,28 @@ app.get('/api/patients', authenticateToken, audit('list_patients', 'patient'), a
 });
 
 // Génère un code d'activation patient (8 caractères alphanumériques sans ambiguïtés)
+// 🔁 Conservé pour rétrocompatibilité : les anciens dossiers avec `patients.activation_code`
+//    restent activables tant que `featureFlags.patientActivationCode` est actif.
 function genererCodeActivation() {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // pas de 0/O/1/I
     const buf = crypto.randomBytes(8);
     return Array.from(buf).map(b => alphabet[b % alphabet.length]).join('');
+}
+
+// 🔑 Lien magique d'invitation patient.
+//    Token brut = 32 octets aléatoires encodés base64url (≈ 43 caractères).
+//    Le token brut ne touche jamais la BDD : seul son hash SHA-256 est stocké.
+//    Durée de vie : 7 jours par défaut.
+const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+function genererTokenInvitation() {
+    return crypto.randomBytes(32).toString('base64url');
+}
+function hashToken(tokenBrut) {
+    return crypto.createHash('sha256').update(tokenBrut, 'utf8').digest('hex');
+}
+function urlInvitation(tokenBrut) {
+    const base = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
+    return `${base}/activate?token=${encodeURIComponent(tokenBrut)}`;
 }
 
 // Ajouter un nouveau patient
@@ -791,26 +817,23 @@ app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'),
     }
 
     try {
-        const codeActivation = featureFlags.patientActivationCode ? genererCodeActivation() : null;
-
         // Date vide → NULL pour MySQL
         const dateBirth = date_naissance && date_naissance.trim() ? date_naissance : null;
         const civilityNum = civility ? parseInt(civility, 10) : 1;
 
-        // Schéma adaptatif : insertion avec ou sans activation_code selon la migration
+        // 🔁 Migration douce : si l'ancienne colonne `activation_code` existe encore,
+        //    on continue à l'insérer (NULL) pour ne pas casser les contraintes éventuelles.
         const requetePatient = featureFlags.patientActivationCode
             ? `INSERT INTO patients (first_name, last_name, email, activation_code, civility,
                 phone, date_birth, address, city, zip_code,
                 datetime_insert, f_user_insert, datetime_update, f_user_update)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`
+               VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`
             : `INSERT INTO patients (first_name, last_name, email, civility,
                 phone, date_birth, address, city, zip_code,
                 datetime_insert, f_user_insert, datetime_update, f_user_update)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`;
 
-        const valeursPatient = featureFlags.patientActivationCode
-            ? [prenom, nom, email, codeActivation, civilityNum, telephone || null, dateBirth, adresse || null, ville || null, code_postal || null, userId, userId]
-            : [prenom, nom, email, civilityNum, telephone || null, dateBirth, adresse || null, ville || null, code_postal || null, userId, userId];
+        const valeursPatient = [prenom, nom, email, civilityNum, telephone || null, dateBirth, adresse || null, ville || null, code_postal || null, userId, userId];
 
         const [resultat] = await pool.query(requetePatient, valeursPatient);
         const newPatientId = resultat.insertId;
@@ -827,33 +850,179 @@ app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'),
             await pool.query(requeteLiaison, [newPatientId, sysdoctor, userId, userId]);
         }
 
-        // 📧 Envoi du code d'activation au patient (si email renseigné et code généré) — non bloquant
-        if (email && codeActivation) {
-            envoyerEmail({
-                to: email,
-                subject: "Activation de votre espace patient — My Implant Passport",
-                html: `
-                    <p>Bonjour ${escapeHtml(prenom)} ${escapeHtml(nom)},</p>
-                    <p>Votre praticien a créé votre dossier sur My Implant Passport.</p>
-                    <p>Pour activer votre espace personnel, rendez-vous sur la page d'inscription
-                       et utilisez le code unique ci-dessous :</p>
-                    <p style="font-size: 22px; font-family: monospace; letter-spacing: 4px; padding: 14px; background: #f3f5f4; text-align: center; border-radius: 8px;">
-                        <strong>${escapeHtml(codeActivation)}</strong>
-                    </p>
-                    <p>Ce code est strictement personnel et ne doit pas être partagé.</p>
-                    <p style="color: #888; font-size: 12px;">Email automatique — merci de ne pas répondre.</p>
-                `,
-            });
+        // 🔑 Génère une invitation (lien magique) si la migration patient_invitations est en place.
+        //    Le token brut est renvoyé une seule fois au docteur ; le hash est stocké en BDD.
+        let lienInvitation = null;
+        let expirationInvitation = null;
+        if (featureFlags.patientInvitations) {
+            const tokenBrut = genererTokenInvitation();
+            const tokenHash = hashToken(tokenBrut);
+            const expiresAt = new Date(Date.now() + INVITATION_TTL_MS);
+            await pool.query(
+                `INSERT INTO patient_invitations
+                    (token_hash, f_syspatient, email, created_by_user, datetime_insert, expires_at)
+                 VALUES (?, ?, ?, ?, NOW(), ?)`,
+                [tokenHash, newPatientId, email || null, userId, expiresAt]
+            );
+            lienInvitation = urlInvitation(tokenBrut);
+            expirationInvitation = expiresAt.toISOString();
+
+            // 📧 Envoi du lien magique au patient — non bloquant
+            if (email) {
+                envoyerEmail({
+                    to: email,
+                    subject: "Activez votre espace patient — My Implant Passport",
+                    html: `
+                        <p>Bonjour ${escapeHtml(prenom)} ${escapeHtml(nom)},</p>
+                        <p>Votre praticien a créé votre dossier sur My Implant Passport.</p>
+                        <p>Pour activer votre espace personnel et choisir votre mot de passe,
+                           cliquez sur le lien sécurisé ci-dessous :</p>
+                        <p style="text-align: center; margin: 24px 0;">
+                            <a href="${escapeHtml(lienInvitation)}"
+                               style="display: inline-block; padding: 12px 24px; background: #2f6d59;
+                                      color: white; text-decoration: none; border-radius: 8px;
+                                      font-weight: 600;">
+                                Activer mon espace
+                            </a>
+                        </p>
+                        <p style="font-size: 12px; color: #666;">
+                            Ou copiez-collez cette adresse : ${escapeHtml(lienInvitation)}<br>
+                            Ce lien est strictement personnel et expire dans 7 jours.
+                        </p>
+                        <p style="color: #888; font-size: 12px;">Email automatique — merci de ne pas répondre.</p>
+                    `,
+                });
+            }
         }
 
         res.status(201).json({
             message: "Patient ajouté avec succès !",
             id: newPatientId,
-            activation_code: codeActivation, // renvoyé au docteur pour qu'il puisse le communiquer si l'email échoue
+            invitation_url: lienInvitation,        // affiché côté docteur pour transmission manuelle si email absent
+            invitation_expires_at: expirationInvitation,
         });
     } catch (error) {
         console.error("Erreur lors de l'ajout du patient :", error);
         res.status(500).json({ erreur: "Impossible d'ajouter le patient." });
+    }
+});
+
+// 🔑 GET /api/invitation/preview?token=...
+//    Permet à la page /activate d'afficher le prénom du patient avant qu'il choisisse son mdp.
+//    Ne révèle PAS d'email ni de date de naissance — uniquement de quoi rassurer l'utilisateur.
+app.get('/api/invitation/preview', async (req, res) => {
+    if (!featureFlags.patientInvitations) {
+        return res.status(503).json({ message: "Mécanisme d'invitation non activé." });
+    }
+    const parse = schemas.invitationPreview.safeParse({ token: req.query.token });
+    if (!parse.success) {
+        return res.status(400).json({ message: "Lien invalide." });
+    }
+    try {
+        const tokenHash = hashToken(parse.data.token);
+        const [rows] = await pool.query(
+            `SELECT pi.f_syspatient, pi.expires_at, pi.consumed_at, pi.revoked_at,
+                    p.first_name, p.last_name
+               FROM patient_invitations pi
+               JOIN patients p ON p.id = pi.f_syspatient
+              WHERE pi.token_hash = ?
+              LIMIT 1`,
+            [tokenHash]
+        );
+        if (rows.length === 0) {
+            return res.status(404).json({ message: "Lien invalide ou expiré." });
+        }
+        const inv = rows[0];
+        if (inv.consumed_at) {
+            return res.status(410).json({ message: "Ce lien a déjà été utilisé." });
+        }
+        if (inv.revoked_at) {
+            return res.status(410).json({ message: "Ce lien a été révoqué." });
+        }
+        if (new Date(inv.expires_at) < new Date()) {
+            return res.status(410).json({ message: "Ce lien a expiré." });
+        }
+        return res.json({
+            first_name: inv.first_name,
+            last_name: inv.last_name,
+            expires_at: inv.expires_at,
+        });
+    } catch (err) {
+        console.error("Erreur invitation preview :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// 🔑 POST /api/invitation/consume
+//    Le patient choisit son mot de passe via le lien magique → crée son compte `users`.
+//    L'invitation est marquée comme consommée dans la même transaction logique.
+app.post('/api/invitation/consume', limiteurMotDePasse, valider(schemas.invitationConsume), async (req, res) => {
+    if (!featureFlags.patientInvitations) {
+        return res.status(503).json({ message: "Mécanisme d'invitation non activé." });
+    }
+    const { token, username, password } = req.body;
+    try {
+        const tokenHash = hashToken(token);
+        const [invs] = await pool.query(
+            `SELECT id, f_syspatient, email, expires_at, consumed_at, revoked_at
+               FROM patient_invitations
+              WHERE token_hash = ?
+              LIMIT 1`,
+            [tokenHash]
+        );
+        if (invs.length === 0) {
+            return res.status(404).json({ message: "Lien invalide ou expiré." });
+        }
+        const inv = invs[0];
+        if (inv.consumed_at) return res.status(410).json({ message: "Ce lien a déjà été utilisé." });
+        if (inv.revoked_at)  return res.status(410).json({ message: "Ce lien a été révoqué." });
+        if (new Date(inv.expires_at) < new Date()) {
+            return res.status(410).json({ message: "Ce lien a expiré. Demandez-en un nouveau à votre praticien." });
+        }
+
+        // 🛡️ Pré-vérif : pas déjà de compte attaché à ce patient
+        const [comptesExistants] = await pool.query(
+            'SELECT id FROM users WHERE f_syspatient = ? LIMIT 1',
+            [inv.f_syspatient]
+        );
+        if (comptesExistants.length > 0) {
+            // On marque l'invitation comme consommée pour ne plus l'autoriser
+            await pool.query(
+                'UPDATE patient_invitations SET consumed_at = NOW(), consumed_ip = ? WHERE id = ?',
+                [req.ip || null, inv.id]
+            );
+            return res.status(409).json({ message: "Un compte existe déjà pour ce dossier. Utilisez la page de connexion." });
+        }
+
+        // Récupère l'email du dossier patient pour le compte (on ne fait pas confiance à un email envoyé par le client)
+        const [dossiers] = await pool.query(
+            'SELECT email FROM patients WHERE id = ?',
+            [inv.f_syspatient]
+        );
+        const emailCompte = (dossiers[0] && dossiers[0].email) || inv.email || null;
+        if (!emailCompte) {
+            return res.status(400).json({ message: "Email manquant sur le dossier patient. Contactez votre praticien." });
+        }
+
+        const hashedPassword = await bcrypt.hash(password, 10);
+
+        // Création du compte utilisateur + consommation de l'invitation
+        await pool.query(
+            'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)',
+            [username, emailCompte, hashedPassword, inv.f_syspatient]
+        );
+        await pool.query(
+            'UPDATE patient_invitations SET consumed_at = NOW(), consumed_ip = ? WHERE id = ?',
+            [req.ip || null, inv.id]
+        );
+
+        return res.status(201).json({ message: "Espace patient activé avec succès !" });
+    } catch (err) {
+        console.error("Erreur invitation consume :", err);
+        if (err.code === 'ER_DUP_ENTRY') {
+            return res.status(409).json({ message: "Cet email est déjà rattaché à un autre compte." });
+        }
+        res.status(500).json({ message: "Erreur serveur." });
     }
 });
 
@@ -866,8 +1035,16 @@ app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (
         const hashedPassword = await bcrypt.hash(password, saltRounds);
 
         if (role === 'patient') {
-            // Si la migration activation_code est appliquée, on l'exige strictement.
-            // Sinon, on retombe sur l'ancien comportement (juste vérifier que l'email existe).
+            // 🔑 Depuis la mise en place du lien magique (table patient_invitations),
+            //    l'inscription patient se fait UNIQUEMENT via /api/invitation/consume.
+            //    On bloque ici toute tentative d'auto-inscription par email seul (trou de sécu).
+            if (featureFlags.patientInvitations) {
+                return res.status(400).json({
+                    message: "L'activation patient se fait via le lien envoyé par votre praticien.",
+                });
+            }
+            // 🔁 Rétrocompat : si l'ancienne colonne `activation_code` est encore active sur ce déploiement,
+            //    on conserve l'ancien chemin code court email + code.
             if (featureFlags.patientActivationCode) {
                 const { activation_code } = req.body;
                 if (!activation_code) {
@@ -893,16 +1070,9 @@ app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (
                 return res.status(201).json({ message: 'Espace Patient activé avec succès !' });
             }
 
-            // Mode legacy (avant migration) : vérification email seulement
-            const [dossiers] = await pool.query('SELECT id FROM patients WHERE email = ?', [email]);
-            if (dossiers.length === 0) {
-                return res.status(400).json({ message: "Aucun dossier trouvé avec cet email." });
-            }
-            await pool.query(
-                'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)',
-                [username, email, hashedPassword, dossiers[0].id]
-            );
-            return res.status(201).json({ message: 'Espace Patient activé avec succès !' });
+            // 🛡️ Si ni la migration invitations ni la migration activation_code n'est en place,
+            //    on refuse explicitement plutôt que de retomber sur un mode permissif.
+            return res.status(503).json({ message: "Inscription patient temporairement indisponible (configuration serveur)." });
         }
 
         if (role === 'docteur') {

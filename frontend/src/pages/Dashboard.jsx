@@ -11,7 +11,7 @@ import { API_URL } from '../lib/api';
 export default function Dashboard({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
-  const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0, totalReferences: 0, totalUnits: 0 });
+  const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0, totalReferences: 0, totalUnits: 0, docsTotal: 0, docsVerifies: 0 });
   const [recentPatients, setRecentPatients] = useState([]);
   const [posesMensuelles, setPosesMensuelles] = useState([]);
   const [topImplants, setTopImplants] = useState([]);
@@ -28,24 +28,34 @@ export default function Dashboard({ onOpenCmdK }) {
       try {
         const token = localStorage.getItem('token');
         const headers = { 'Authorization': `Bearer ${token}` };
-        const [resP, resS, resPoses, resTop] = await Promise.all([
+        const [resP, resS, resPoses, resTop, resTrac] = await Promise.all([
           fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/stats/poses-mensuelles`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/stats/top-implants`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/tracabilite`, { credentials: 'include', headers }),
         ]);
         const pData = resP.ok ? await resP.json() : [];
         const sData = resS.ok ? await resS.json() : [];
         const posesData = resPoses.ok ? await resPoses.json() : [];
         const topData = resTop.ok ? await resTop.json() : [];
+        const tracData = resTrac.ok ? await resTrac.json() : [];
 
         const totalUnits = sData.reduce((sum, item) => sum + (item.quantite_stock || 0), 0);
+        const avecDoc = tracData.filter((t) => t.attached_doc_url);
+        const docsVerifies = avecDoc.filter((t) => {
+          if (!t.doc_verification) return false;
+          const v = typeof t.doc_verification === 'string' ? JSON.parse(t.doc_verification) : t.doc_verification;
+          return v && (v.status === 'ok' || v.status === 'partial');
+        }).length;
 
         setStats({
           patientsTotal: pData.length,
           stockCritique: sData.filter((item) => (item.quantite_stock || 0) <= 5).length,
           totalReferences: sData.length,
           totalUnits,
+          docsTotal: avecDoc.length,
+          docsVerifies,
         });
         setRecentPatients(pData.slice(0, 5));
         setPosesMensuelles(posesData.map((d) => ({
@@ -60,9 +70,8 @@ export default function Dashboard({ onOpenCmdK }) {
     fetchData();
   }, []);
 
-  // Sparkline placeholder data (en attendant un vrai endpoint historique)
-  const sparkPatients = [12, 18, 14, 22, 26, 24, 30, 28, 32, 36, 34, 38, 42, 40];
-  const sparkStock = [22, 18, 19, 16, 14, 12, 14, 13, 11, 10, 12, 14, 13, 14];
+  // 📈 Sparklines dérivées des vraies données (poses mensuelles renvoyées par l'API)
+  const sparkPoses = posesMensuelles.map((p) => p.poses);
 
   // 📥 Export PDF du rapport synthétique (KPIs + top implants + poses mensuelles)
   const exporterRapport = () => {
@@ -153,26 +162,26 @@ export default function Dashboard({ onOpenCmdK }) {
             label="Patients suivis"
             value={chargement ? '…' : stats.patientsTotal.toLocaleString('fr-FR')}
             delta={chargement ? '' : 'Tous patients'}
-            trend="up" spark={sparkPatients} icon="users"
+            trend="up" spark={sparkPoses} icon="users"
           />
           <KpiCard
             label="Références biomatériaux"
             value={chargement ? '…' : stats.totalReferences}
             delta={`${stats.totalUnits} unités`}
-            trend="up" spark={sparkPatients} icon="package"
+            trend="up" spark={sparkPoses} icon="package"
           />
           <KpiCard
             label="Stock critique"
             value={chargement ? '…' : stats.stockCritique}
             delta="≤ 5 unités"
-            trend="warn" spark={sparkStock} icon="alert" tone="warn"
+            trend="warn" spark={sparkPoses} icon="alert" tone="warn"
             onClick={() => navigate('/biomateriaux?filter=critical')}
           />
           <KpiCard
-            label="Traçabilité"
-            value="100%"
-            delta="Conforme HDS"
-            trend="up" spark={[88,90,91,93,94,95,96,97,98,99,99,99,99,100]} icon="shield-check"
+            label="Docs vérifiés OCR"
+            value={chargement ? '…' : (stats.docsTotal > 0 ? `${Math.round((stats.docsVerifies / stats.docsTotal) * 100)}%` : '—')}
+            delta={chargement ? '' : `${stats.docsVerifies}/${stats.docsTotal} document${stats.docsTotal > 1 ? 's' : ''}`}
+            trend="up" spark={sparkPoses} icon="shield-check"
           />
         </div>
 
