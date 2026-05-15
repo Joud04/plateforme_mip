@@ -36,17 +36,40 @@ export default function AjouterDocuments({ onOpenCmdK }) {
       try {
         const token = localStorage.getItem('token');
         const headers = { 'Authorization': `Bearer ${token}` };
-        const [resP, resB] = await Promise.all([
+        // 3 sources :
+        //   - patients du docteur
+        //   - son stock (pour pré-remplir lot/péremption lors d'une pose)
+        //   - catalogue complet (pour permettre de saisir une pose même sans stock reçu)
+        const [resP, resStock, resCat] = await Promise.all([
           fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/implants/catalog`, { credentials: 'include', headers }),
         ]);
         if (resP.ok) setPatients(await resP.json());
-        if (resB.ok) {
-          // 🩺 Liste unique des implants au catalogue du cabinet
-          const data = await resB.json();
-          const uniques = Array.from(new Map(data.map((m) => [m.implant_id, m])).values()).filter((m) => m.implant_id);
-          setImplants(uniques);
+
+        const stock = resStock.ok ? await resStock.json() : [];
+        const cat   = resCat.ok   ? await resCat.json()   : [];
+        // Merge : pour chaque implant du catalogue, on ajoute le premier lot du stock
+        // s'il existe chez ce docteur. Permet la saisie de pose même sans stock reçu.
+        const stockByImplantId = new Map();
+        for (const s of stock) {
+          if (s.implant_id && !stockByImplantId.has(s.implant_id)) {
+            stockByImplantId.set(s.implant_id, s);
+          }
         }
+        const fusion = cat.map((c) => {
+          const lot = stockByImplantId.get(c.id);
+          return {
+            implant_id: c.id,
+            reference_implant: c.reference,
+            description: c.summary,
+            EAN14: c.EAN14,
+            famille: c.famille,
+            lot: lot?.lot || null,
+            peremption: lot?.peremption || null,
+          };
+        });
+        setImplants(fusion);
       } catch (err) {
         console.error('Erreur chargement initial', err);
       }

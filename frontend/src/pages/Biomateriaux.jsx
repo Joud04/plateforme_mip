@@ -10,7 +10,8 @@ import { API_URL } from '../lib/api';
 export default function Biomateriaux({ onOpenCmdK }) {
   const { push } = useToast();
   const [searchParams] = useSearchParams();
-  const [materiaux, setMateriaux] = useState([]);
+  const [materiaux, setMateriaux] = useState([]);   // stock du docteur connecté (cloisonné)
+  const [catalogue, setCatalogue] = useState([]);   // catalogue global d'implants (pour la modal)
   const [chargement, setChargement] = useState(true);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState(searchParams.get('filter') || 'all');
@@ -21,11 +22,19 @@ export default function Biomateriaux({ onOpenCmdK }) {
   const charger = async () => {
     try {
       const token = localStorage.getItem('token');
-      const reponse = await fetch(`${API_URL}/api/biomateriaux`, {
-        credentials: 'include',
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      if (reponse.ok) setMateriaux(await reponse.json());
+      // Charge en parallèle : son stock + le catalogue global (pour la modal de réception)
+      const [resStock, resCat] = await Promise.all([
+        fetch(`${API_URL}/api/biomateriaux`, {
+          credentials: 'include',
+          headers: { 'Authorization': `Bearer ${token}` },
+        }),
+        fetch(`${API_URL}/api/implants/catalog`, {
+          credentials: 'include',
+          headers: { 'Authorization': `Bearer ${token}` },
+        }),
+      ]);
+      if (resStock.ok) setMateriaux(await resStock.json());
+      if (resCat.ok)   setCatalogue(await resCat.json());
     } catch (erreur) {
       console.error('Erreur réseau:', erreur);
     } finally {
@@ -77,10 +86,13 @@ export default function Biomateriaux({ onOpenCmdK }) {
     }
   };
 
-  // Liste unique d'implants pour le sélecteur (depuis le catalogue de biomatériaux)
-  const implantsUniques = Array.from(
-    new Map(materiaux.map((m) => [m.implant_id, m])).values()
-  ).filter((m) => m.implant_id);
+  // Liste d'implants pour le sélecteur de la modal "Recevoir un lot" : le catalogue COMPLET,
+  // pas seulement le stock du docteur (il peut recevoir un implant qu'il n'a jamais eu).
+  const implantsCatalogue = catalogue.map((c) => ({
+    implant_id: c.id,
+    reference_implant: c.reference,
+    description: c.summary,
+  }));
 
   const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
@@ -296,7 +308,7 @@ export default function Biomateriaux({ onOpenCmdK }) {
                   }}
                 >
                   <option value="">— Choisir un implant —</option>
-                  {implantsUniques.map((m) => (
+                  {implantsCatalogue.map((m) => (
                     <option key={m.implant_id} value={m.implant_id}>
                       {m.reference_implant} · {m.description?.slice(0, 40) || ''}
                     </option>

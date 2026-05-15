@@ -434,6 +434,27 @@ app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, audit('admin_d
     }
 });
 
+// 📚 Catalogue d'implants (lecture seule, accessible docteurs + admin).
+//    Le catalogue est GLOBAL — chaque docteur peut choisir n'importe quel implant
+//    à recevoir en stock ou à poser. C'est le STOCK qui est cloisonné par cabinet,
+//    pas le catalogue. Utilisé par les combobox de sélection (AjouterDoc, modal
+//    "Recevoir un lot" dans Biomatériaux).
+app.get('/api/implants/catalog', authenticateToken, async (req, res) => {
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+    try {
+        const [implants] = await pool.query(`
+            SELECT i.id, i.reference, i.summary, i.EAN14, f.reference AS famille
+            FROM implants i
+            LEFT JOIN implant_family f ON i.f_implantfamily = f.id
+            ORDER BY i.reference
+        `);
+        res.json(implants);
+    } catch (err) {
+        console.error("Erreur catalogue implants :", err);
+        res.status(500).json({ message: "Erreur serveur" });
+    }
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -1524,28 +1545,55 @@ app.get('/api/biomateriaux', authenticateToken, async (req, res) => {
             return res.status(403).json({ message: "Accès refusé." });
         }
 
-        // Si la migration stock_par_cabinet n'est pas appliquée, on utilise un schéma dégradé
-        //    (pas de filtrage par docteur — tous voient tout le stock).
+        // 🛡️ Cloisonnement par cabinet :
+        //   - Docteur : INNER JOIN sur SES lots uniquement (f_sysdoctor = lui)
+        //   - Admin   : LEFT JOIN sans filtre (voit tout le stock de tous les cabinets,
+        //               y compris quel docteur possède quel lot via stock_doctor)
+        //
+        // ⚠️ AVANT : "WHERE s.f_sysdoctor = ? OR s.f_sysdoctor IS NULL" était bugué —
+        //    la colonne est NOT NULL, donc le IS NULL ne matchait JAMAIS un "stock
+        //    global" mais matchait à tort les lignes LEFT JOIN sans correspondance,
+        //    rendant tout le catalogue visible aux docteurs sans stock.
         const stockDoctorSelect = featureFlags.stockByDoctor ? ',\n                s.f_sysdoctor AS stock_doctor' : '';
-        let sql = `
-            SELECT
-                i.id AS implant_id,
-                i.reference AS reference_implant,
-                i.summary AS description,
-                i.EAN14,
-                f.reference AS famille,
-                s.batch_number AS lot,
-                s.expiry_date AS peremption,
-                s.quantity AS quantite_stock${stockDoctorSelect}
-            FROM implants i
-            LEFT JOIN implant_family f ON i.f_implantfamily = f.id
-            LEFT JOIN implant_allx_stock s ON s.f_sysimplant = i.id
-        `;
-        const params = [];
 
+        let sql, params = [];
         if (sysdoctor && featureFlags.stockByDoctor) {
-            sql += ` WHERE s.f_sysdoctor = ? OR s.f_sysdoctor IS NULL`;
-            params.push(sysdoctor);
+            // Docteur : INNER JOIN — il ne voit QUE les implants pour lesquels il a un lot
+            sql = `
+                SELECT
+                    i.id AS implant_id,
+                    i.reference AS reference_implant,
+                    i.summary AS description,
+                    i.EAN14,
+                    f.reference AS famille,
+                    s.batch_number AS lot,
+                    s.expiry_date AS peremption,
+                    s.quantity AS quantite_stock${stockDoctorSelect}
+                FROM implant_allx_stock s
+                JOIN implants i ON s.f_sysimplant = i.id
+                LEFT JOIN implant_family f ON i.f_implantfamily = f.id
+                WHERE s.f_sysdoctor = ?
+                ORDER BY i.reference, s.expiry_date
+            `;
+            params = [sysdoctor];
+        } else {
+            // Admin (ni f_sysdoctor ni f_syspatient) : LEFT JOIN sans filtre
+            //    → voit tout le catalogue + tous les lots de tous les cabinets
+            sql = `
+                SELECT
+                    i.id AS implant_id,
+                    i.reference AS reference_implant,
+                    i.summary AS description,
+                    i.EAN14,
+                    f.reference AS famille,
+                    s.batch_number AS lot,
+                    s.expiry_date AS peremption,
+                    s.quantity AS quantite_stock${stockDoctorSelect}
+                FROM implants i
+                LEFT JOIN implant_family f ON i.f_implantfamily = f.id
+                LEFT JOIN implant_allx_stock s ON s.f_sysimplant = i.id
+                ORDER BY i.reference, s.expiry_date
+            `;
         }
 
         const [materiaux] = await pool.query(sql, params);
@@ -1859,7 +1907,24 @@ app.get('/api/scan/:code', authenticateToken, async (req, res) => {
             return res.status(400).json({ message: "Code vide." });
         }
 
-        let sql = `
+        // 🛡️ Cloisonnement stock par cabinet :
+        //   - Catalogue (EAN14, reference) : toujours visible (catalogue global)
+        //   - Stock (lot) : un docteur ne peut retrouver que SES propres lots
+        //   - Admin : voit tout
+        const { f_sysdoctor: sysdoctor } = req.user;
+        const stockJoinCondition = (sysdoctor && featureFlags.stockByDoctor)
+            ? `s.f_sysimplant = i.id AND s.f_sysdoctor = ?`
+            : `s.f_sysimplant = i.id`;
+        const stockJoinParams = (sysdoctor && featureFlags.stockByDoctor) ? [sysdoctor] : [];
+
+        // Pour la recherche par lot : on doit s'assurer que le lot trouvé appartient
+        // bien au docteur connecté (sinon il pourrait scanner un lot d'un autre cabinet).
+        const lotCondition = (sysdoctor && featureFlags.stockByDoctor)
+            ? `(s.batch_number = ? AND s.f_sysdoctor = ?)`
+            : `s.batch_number = ?`;
+        const lotConditionParams = (sysdoctor && featureFlags.stockByDoctor) ? [code, sysdoctor] : [code];
+
+        const sql = `
             SELECT
                 i.id AS implant_id,
                 i.reference AS reference_implant,
@@ -1871,15 +1936,10 @@ app.get('/api/scan/:code', authenticateToken, async (req, res) => {
                 s.quantity AS quantite_stock
             FROM implants i
             LEFT JOIN implant_family f ON i.f_implantfamily = f.id
-            LEFT JOIN implant_allx_stock s ON s.f_sysimplant = i.id
-            WHERE (i.EAN14 = ? OR i.reference = ? OR s.batch_number = ?)
+            LEFT JOIN implant_allx_stock s ON ${stockJoinCondition}
+            WHERE i.EAN14 = ? OR i.reference = ? OR ${lotCondition}
         `;
-        const params = [code, code, code];
-
-        if (req.user.f_sysdoctor && featureFlags.stockByDoctor) {
-            sql += ` AND (s.f_sysdoctor = ? OR s.f_sysdoctor IS NULL)`;
-            params.push(req.user.f_sysdoctor);
-        }
+        const params = [...stockJoinParams, code, code, ...lotConditionParams];
 
         const [resultats] = await pool.query(sql, params);
 
