@@ -9,6 +9,7 @@ import { Badge } from './primitives';
  *    statusMap :
  *      - "ok"          → vert "Vérifié"
  *      - "partial"     → vert "Vérifié" si confidence=1, sinon "Partiel"
+ *      - "lecture"     → bleu info "Lecture OCR" (doc général sans comparaison)
  *      - "incoherent"  → rouge "Incohérent" + détails au survol
  *      - "non_lisible" → gris "Non lisible"
  *      - "erreur"      → gris "Non vérifié"
@@ -43,25 +44,63 @@ export function DocVerificationBadge({ verification, compact = false }) {
 
 function safeParse(s) { try { return JSON.parse(s); } catch { return null; } }
 
+// 🧮 Compte ce qui a été saisi vs vraiment comparé. Crucial pour ne pas afficher
+//    "Vérifié" en vert quand on a en réalité juste matché 1 champ sur les 3 saisis.
+function counts(v) {
+  const expected = Object.values(v.expected || {}).filter((x) => x).length;
+  const matched  = Object.values(v.matches  || {}).filter((x) => x === true).length;
+  const failed   = Object.values(v.matches  || {}).filter((x) => x === false).length;
+  return { expected, matched, failed };
+}
+
 function toneFor(v) {
+  const { expected, matched } = counts(v);
+  // Vert seulement si TOUS les champs saisis ont été retrouvés et matchés
   if (v.status === 'ok') return 'accent';
-  if (v.status === 'partial' && v.confidence === 1) return 'accent';
-  if (v.status === 'partial') return 'warn';
+  if (v.status === 'partial' && v.confidence === 1 && matched === expected && expected > 0) return 'accent';
+  if (v.status === 'lecture') return 'info';
+  if (v.status === 'partial') return 'warn';   // couvre aussi "1/3 matché, 2/3 introuvables"
   if (v.status === 'incoherent') return 'danger';
   return 'default';
 }
 
 function labelFor(v, compact) {
-  if (v.status === 'ok' || (v.status === 'partial' && v.confidence === 1)) return compact ? 'Vérifié' : 'Document vérifié';
-  if (v.status === 'partial') return compact ? 'Partiel' : `Partiel (${Math.round((v.confidence || 0) * 100)}%)`;
-  if (v.status === 'incoherent') return compact ? 'Incohérent' : 'Document incohérent';
-  if (v.status === 'non_lisible') return compact ? 'Non lisible' : 'Document non lisible';
+  const { expected, matched, failed } = counts(v);
+  if (v.status === 'ok') return compact ? 'Vérifié' : `Vérifié (${matched}/${expected})`;
+  // Cas "tous les comparables matchent" — on précise X/Y pour ne pas mentir
+  if (v.status === 'partial' && v.confidence === 1) {
+    if (matched === expected && expected > 0) return compact ? 'Vérifié' : `Vérifié (${matched}/${expected})`;
+    return compact ? `Vérifié ${matched}/${expected}` : `Vérifié partiellement (${matched}/${expected} champs)`;
+  }
+  if (v.status === 'lecture') return compact ? 'Lecture OCR' : `Lecture OCR (${Math.round((v.confidence || 0) * 100)}%)`;
+  if (v.status === 'partial') return compact ? `Partiel ${matched}/${expected}` : `Partiel (${matched}/${expected} matchés)`;
+  if (v.status === 'incoherent') return compact ? `Incohérent ${failed}` : `Document incohérent (${failed} divergence${failed > 1 ? 's' : ''})`;
+
+  // 🔬 Pour "non_lisible", on précise selon la méthode pour ne pas faire passer une image
+  //    sans texte (radio, photo clinique) pour un échec OCR
+  if (v.status === 'non_lisible') {
+    const m = v.method || '';
+    const hasText = !!(v.raw_text && v.raw_text.trim().length > 5);
+    if (m === 'unsupported') return compact ? 'Format ignoré' : 'Format non supporté pour OCR';
+    if (m === 'image_meta_only') return compact ? 'OCR indispo' : 'OCR non disponible (Tesseract absent)';
+    if ((m === 'ocr_tesseract' || m === 'pdf_text') && !hasText) {
+      return compact ? 'Sans texte' : 'Aucun texte détecté dans l\'image';
+    }
+    if ((m === 'ocr_tesseract' || m === 'pdf_text') && hasText) {
+      return compact ? 'Texte non structuré' : 'Texte lu mais pas dans le format attendu';
+    }
+    return compact ? 'Non lisible' : 'Document non lisible';
+  }
+
   return compact ? 'Non vérifié' : 'Vérification indisponible';
 }
 
 function iconFor(v) {
-  if (v.status === 'ok' || (v.status === 'partial' && v.confidence === 1)) return 'check';
+  const { expected, matched } = counts(v);
+  if (v.status === 'ok') return 'check';
+  if (v.status === 'partial' && v.confidence === 1 && matched === expected && expected > 0) return 'check';
   if (v.status === 'incoherent') return 'alert';
+  if (v.status === 'lecture') return 'file';
   return null;
 }
 
@@ -128,6 +167,22 @@ function VerificationPopover({ verification: v }) {
       {v.warnings && v.warnings.length > 0 && (
         <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)', fontSize: 11, color: 'var(--ink-3)' }}>
           {v.warnings.slice(0, 2).map((w, i) => <div key={i}>· {w}</div>)}
+        </div>
+      )}
+
+      {/* 🔍 Texte brut OCR : utile pour comprendre pourquoi rien n'a été extrait */}
+      {v.raw_text && v.raw_text.trim() && (
+        <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+          <div style={{ fontSize: 10.5, color: 'var(--ink-3)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            Texte lu par l'OCR
+          </div>
+          <div className="mono" style={{
+            fontSize: 10.5, color: 'var(--ink-2)', maxHeight: 80, overflowY: 'auto',
+            background: 'var(--surface-2)', padding: '5px 7px', borderRadius: 4,
+            whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+          }}>
+            {v.raw_text.length >= 500 ? v.raw_text + '…' : v.raw_text}
+          </div>
         </div>
       )}
 

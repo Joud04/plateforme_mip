@@ -14,27 +14,82 @@ export default function Tracabilite({ onOpenCmdK }) {
   const [registre, setRegistre] = useState([]);
   const [chargement, setChargement] = useState(true);
   const [q, setQ] = useState('');
+  const [rechecking, setRechecking] = useState(null); // id de la pose en cours de re-vérif
 
-  useEffect(() => {
-    const fetch_ = async () => {
-      try {
-        const token = localStorage.getItem('token');
-        const reponse = await fetch(`${API_URL}/api/tracabilite`, {
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        });
-        if (reponse.ok) {
-          const data = await reponse.json();
-          setRegistre(data);
-        }
-      } catch (erreur) {
-        console.error('Erreur réseau :', erreur);
-      } finally {
-        setChargement(false);
+  const fetchRegistre = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const reponse = await fetch(`${API_URL}/api/tracabilite`, {
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+      });
+      if (reponse.ok) setRegistre(await reponse.json());
+    } catch (erreur) {
+      console.error('Erreur réseau :', erreur);
+    } finally {
+      setChargement(false);
+    }
+  };
+
+  useEffect(() => { fetchRegistre(); }, []);
+
+  // 🔁 Relancer la vérification OCR. Route choisie selon le type d'entrée (pose ou document).
+  const relancerVerif = async (item) => {
+    setRechecking(item.id);
+    try {
+      const token = localStorage.getItem('token');
+      const url = item.kind === 'document'
+        ? `${API_URL}/api/documents/${item.id}/recheck`
+        : `${API_URL}/api/poses/${item.id}/recheck`;
+      const res = await fetch(url, {
+        credentials: 'include',
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push(`Vérification : ${data.verification?.status || 'mise à jour'}`, { tone: 'success' });
+        await fetchRegistre();
+      } else {
+        push(data.message || "Re-vérification impossible.", { tone: 'danger' });
       }
-    };
-    fetch_();
-  }, []);
+    } catch (err) {
+      push("Erreur réseau.", { tone: 'danger' });
+    } finally {
+      setRechecking(null);
+    }
+  };
+
+  // 🗑️ Supprimer une entrée (pose OU document général). Route choisie selon item.kind.
+  const supprimerPose = async (item) => {
+    const estDoc = item.kind === 'document';
+    const ref = estDoc
+      ? (item.type_document || `doc #${item.id}`)
+      : (item.batch_number || `pose #${item.id}`);
+    const patient = `${item.first_name || ''} ${item.last_name || ''}`.trim();
+    const libelle = estDoc ? `le document "${ref}"` : `la pose "${ref}"`;
+    if (!window.confirm(`Supprimer ${libelle} du dossier de ${patient || 'ce patient'} ?\n\nLe fichier attaché sera également supprimé. Action irréversible.`)) {
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const url = estDoc ? `${API_URL}/api/documents/${item.id}` : `${API_URL}/api/poses/${item.id}`;
+      const res = await fetch(url, {
+        credentials: 'include',
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push(estDoc ? 'Document supprimé.' : 'Pose supprimée.', { tone: 'success' });
+        await fetchRegistre();
+      } else {
+        push(data.message || "Suppression impossible.", { tone: 'danger' });
+      }
+    } catch (err) {
+      push("Erreur réseau.", { tone: 'danger' });
+    }
+  };
 
   const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
@@ -163,7 +218,7 @@ export default function Tracabilite({ onOpenCmdK }) {
 
         <Card padded={false}>
           <div style={{
-            display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 100px',
+            display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 130px 50px',
             padding: '12px 20px',
             fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
             borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
@@ -175,6 +230,7 @@ export default function Tracabilite({ onOpenCmdK }) {
             <div>Péremption</div>
             <div>Statut</div>
             <div>Document</div>
+            <div></div>
           </div>
 
           {chargement ? (
@@ -182,22 +238,33 @@ export default function Tracabilite({ onOpenCmdK }) {
           ) : filtered.length === 0 ? (
             <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Aucun résultat trouvé.</div>
           ) : filtered.map((item, i) => {
+            const estDoc = item.kind === 'document';
             const failed = item.b_failureswitch === 1;
             return (
-              <div key={i} style={{
-                display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 100px',
+              <div key={`${item.kind || 'pose'}-${item.id}-${i}`} style={{
+                display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 130px 50px',
                 padding: '14px 20px', fontSize: 13, alignItems: 'center',
                 borderBottom: i === filtered.length - 1 ? 'none' : '1px solid var(--border)',
               }}>
                 <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.date_treatment)}</div>
-                <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {item.first_name} {item.last_name}
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {item.first_name} {item.last_name}
+                  </div>
+                  {/* Pour un doc général : on indique le type sous le nom (jamais dans la colonne Lot) */}
+                  {estDoc && (
+                    <div style={{ fontSize: 11, color: 'var(--ink-3)', fontStyle: 'italic', marginTop: 2 }}>
+                      {item.type_document || 'Document'}
+                    </div>
+                  )}
                 </div>
                 <div className="num serif" style={{ fontSize: 16, fontWeight: 500, color: 'var(--accent)' }}>{item.tooth_palmer_number || '—'}</div>
                 <div className="mono" style={{ fontSize: 12 }}>{item.batch_number || '—'}</div>
                 <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.expiry_date)}</div>
                 <div>
-                  {failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}
+                  {estDoc
+                    ? <Badge tone="default" dot>Document</Badge>
+                    : failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {item.attached_doc_url ? (
@@ -209,6 +276,45 @@ export default function Tracabilite({ onOpenCmdK }) {
                     <span style={{ color: 'var(--ink-4)', fontSize: 12 }}>—</span>
                   )}
                   <DocVerificationBadge verification={item.doc_verification} compact />
+                  {item.attached_doc_url && (() => {
+                    const v = item.doc_verification && (typeof item.doc_verification === 'string' ? JSON.parse(item.doc_verification) : item.doc_verification);
+                    const aBesoinRecheck = !v || v.status === 'erreur' || v.status === 'non_lisible';
+                    if (!aBesoinRecheck) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => relancerVerif(item)}
+                        disabled={rechecking === item.id}
+                        style={{
+                          marginTop: 2, padding: '3px 7px', fontSize: 11,
+                          color: 'var(--accent)', background: 'transparent',
+                          border: '1px solid var(--accent-border)', borderRadius: 5,
+                          cursor: rechecking === item.id ? 'wait' : 'pointer',
+                          alignSelf: 'flex-start',
+                        }}
+                      >
+                        {rechecking === item.id ? 'Vérification…' : '↻ Re-vérifier'}
+                      </button>
+                    );
+                  })()}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    onClick={() => supprimerPose(item)}
+                    title={estDoc ? "Supprimer ce document" : "Supprimer cette pose"}
+                    style={{
+                      width: 30, height: 30, borderRadius: 7,
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      background: 'transparent', border: '1px solid var(--border-2)',
+                      color: 'var(--danger)', cursor: 'pointer',
+                      transition: 'background .12s, border-color .12s',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--danger-bg)'; e.currentTarget.style.borderColor = 'var(--danger)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'var(--border-2)'; }}
+                  >
+                    <Icon name="trash" size={13} stroke="var(--danger)" />
+                  </button>
                 </div>
               </div>
             );

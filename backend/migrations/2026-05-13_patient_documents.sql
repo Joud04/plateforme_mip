@@ -16,7 +16,7 @@ CREATE TABLE patient_documents (
   INDEX idx_patient (f_syspatient),
   INDEX idx_doctor (f_sysdoctor),
   INDEX idx_inserted (datetime_insert)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ROLLBACK
 -- DROP TABLE patient_documents;

@@ -34,3 +34,6 @@ dist-ssr
 # Uploads patients — ne pas commiter les PDF
 backend/uploads/*
 !backend/uploads/.gitkeep
+
+# Tesseract OCR — pack de langues téléchargé localement (~28 Mo)
+backend/tessdata/*.traineddata

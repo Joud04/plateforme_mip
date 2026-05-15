@@ -10,6 +10,7 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
@@ -677,12 +678,29 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
                 return res.status(400).json({ message: "Aucun praticien associé à ce patient." });
             }
 
-            await pool.query(
+            const [insDoc] = await pool.query(
                 `INSERT INTO patient_documents
                     (f_syspatient, f_sysdoctor, type_document, attached_doc_url, comment, f_user_insert, datetime_insert)
                  VALUES (?, ?, ?, ?, ?, ?, NOW())`,
                 [id_patient, doctorId, typeSafe, fileUrl, typeSafe, userId]
             );
+            const docInsertedId = insDoc.insertId;
+
+            // 🐍 OCR en lecture seule sur le document : extrait ce qu'il peut, sans valeurs
+            //    attendues à comparer. Le résultat sert juste à montrer au docteur ce que le
+            //    document contient (status="lecture"). Non bloquant : si OCR échoue, le doc
+            //    est sauvé quand même.
+            let docVerification = null;
+            if (featureFlags.docVerification) {
+                try {
+                    const filePath = path.join(__dirname, 'uploads', req.file.filename);
+                    docVerification = await lancerVerifDocument({ filePath, type: typeSafe });
+                    await pool.query(
+                        `UPDATE patient_documents SET doc_verification = ? WHERE id = ?`,
+                        [JSON.stringify(docVerification), docInsertedId]
+                    );
+                } catch (ocrErr) { console.error("Erreur OCR doc général :", ocrErr); }
+            }
 
             // 📧 Notification email patient — non bloquant
             try {
@@ -701,7 +719,7 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
                 }
             } catch (mailErr) { console.error("Erreur lookup patient pour notification email :", mailErr); }
 
-            return res.status(200).json({ message: "Document sauvegardé avec succès !", url: fileUrl, kind: 'general' });
+            return res.status(200).json({ message: "Document sauvegardé avec succès !", url: fileUrl, kind: 'general', verification: docVerification });
         }
 
         if (pose_id) {
@@ -815,7 +833,7 @@ app.post('/api/upload-document', authenticateToken, audit('upload_document', 'pa
 
                 await pool.query(
                     `UPDATE patient_allx_implant SET doc_verification = ? WHERE id = ?`,
-                    [JSON.stringify(verification), pose_id]
+                    [JSON.stringify(verification), poseFinalId]
                 );
             } catch (verifErr) {
                 console.error("Erreur vérification document :", verifErr);
@@ -868,6 +886,205 @@ app.get('/api/test-db', authenticateToken, isAdmin, async (req, res) => {
     } catch (error) {
         console.error("Erreur BDD :", error);
         res.status(500).json({ erreur: "Impossible de se connecter à MySQL." });
+    }
+});
+
+// 🔁 Re-déclencher manuellement la vérification OCR d'un document attaché à une pose.
+//    Utile si la vérif initiale a échoué (Python pas trouvé, dépendance absente, etc.).
+app.post('/api/poses/:id/recheck', authenticateToken, audit('recheck_document', 'pose', req => req.params.id), async (req, res) => {
+    if (!featureFlags.docVerification) {
+        return res.status(503).json({ message: "Vérification OCR non disponible (migration manquante)." });
+    }
+    const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+
+    const poseId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(poseId)) return res.status(400).json({ message: "Identifiant invalide." });
+
+    try {
+        const [rows] = await pool.query(
+            `SELECT pi.id, pi.f_syspatient, pi.f_sysdoctor, pi.batch_number, pi.expiry_date,
+                    pi.tooth_palmer_number, pi.comment, pi.attached_doc_url, i.reference
+               FROM patient_allx_implant pi
+               LEFT JOIN implants i ON i.id = pi.f_sysimplant
+              WHERE pi.id = ?`,
+            [poseId]
+        );
+        if (rows.length === 0) return res.status(404).json({ message: "Pose introuvable." });
+        const pose = rows[0];
+        if (!pose.attached_doc_url) return res.status(400).json({ message: "Aucun document attaché à cette pose." });
+
+        // Filtrage rôle : admin ok, sinon docteur lié au patient
+        if (sysdoctor && pose.f_sysdoctor !== sysdoctor) {
+            const [link] = await pool.query(
+                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
+                [pose.f_syspatient, sysdoctor]
+            );
+            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
+        }
+
+        const filename = pose.attached_doc_url.replace('/uploads/', '');
+        if (!/^[A-Za-z0-9._-]+$/.test(filename)) return res.status(400).json({ message: "URL document invalide." });
+        const filePath = path.join(__dirname, 'uploads', filename);
+
+        const toLocalISODate = (d) => {
+            if (!d) return null;
+            if (typeof d === 'string') return d.slice(0, 10);
+            const yyyy = d.getFullYear();
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            return `${yyyy}-${mm}-${dd}`;
+        };
+
+        const verification = await lancerVerifDocument({
+            filePath,
+            type: pose.comment || 'Document',
+            batch: pose.batch_number,
+            expiry: toLocalISODate(pose.expiry_date),
+            ref: pose.reference,
+            tooth: pose.tooth_palmer_number,
+        });
+
+        await pool.query(
+            `UPDATE patient_allx_implant SET doc_verification = ? WHERE id = ?`,
+            [JSON.stringify(verification), poseId]
+        );
+
+        res.json({ message: "Vérification relancée.", verification });
+    } catch (err) {
+        console.error("Erreur recheck OCR :", err);
+        res.status(500).json({ message: "Erreur lors de la re-vérification." });
+    }
+});
+
+// 🔁 Re-lancer l'OCR sur un document général (patient_documents). Mode "lecture seule" :
+//    aucune valeur attendue → le script extrait juste ce qu'il trouve.
+app.post('/api/documents/:id/recheck', authenticateToken, audit('recheck_document', 'document', req => req.params.id), async (req, res) => {
+    if (!featureFlags.docVerification) return res.status(503).json({ message: "Vérification OCR non disponible (migration manquante)." });
+    if (!featureFlags.patientDocuments) return res.status(503).json({ message: "Table indisponible." });
+    const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+
+    const docId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(docId)) return res.status(400).json({ message: "Identifiant invalide." });
+
+    try {
+        const [rows] = await pool.query(
+            'SELECT id, f_syspatient, f_sysdoctor, type_document, attached_doc_url FROM patient_documents WHERE id = ? LIMIT 1',
+            [docId]
+        );
+        if (rows.length === 0) return res.status(404).json({ message: "Document introuvable." });
+        const docu = rows[0];
+        if (!docu.attached_doc_url) return res.status(400).json({ message: "Aucun fichier attaché." });
+
+        // 🛡️ Filtrage rôle : admin ok, sinon docteur lié au patient
+        if (sysdoctor && docu.f_sysdoctor !== sysdoctor) {
+            const [link] = await pool.query(
+                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
+                [docu.f_syspatient, sysdoctor]
+            );
+            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
+        }
+
+        const filename = docu.attached_doc_url.replace('/uploads/', '');
+        if (!/^[A-Za-z0-9._-]+$/.test(filename)) return res.status(400).json({ message: "URL document invalide." });
+        const filePath = path.join(__dirname, 'uploads', filename);
+
+        const verification = await lancerVerifDocument({ filePath, type: docu.type_document || 'Document' });
+        await pool.query('UPDATE patient_documents SET doc_verification = ? WHERE id = ?', [JSON.stringify(verification), docId]);
+
+        res.json({ message: "Vérification relancée.", verification });
+    } catch (err) {
+        console.error("Erreur recheck OCR document :", err);
+        res.status(500).json({ message: "Erreur lors de la re-vérification." });
+    }
+});
+
+// 🗑️ Supprimer une pose (et son document attaché) — utile pour corriger une erreur de saisie.
+//    Seul le docteur poseur, un docteur lié au patient, ou un admin peut supprimer.
+app.delete('/api/poses/:id', authenticateToken, audit('delete_pose', 'pose', req => req.params.id), async (req, res) => {
+    const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+
+    const poseId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(poseId)) return res.status(400).json({ message: "Identifiant invalide." });
+
+    try {
+        const [rows] = await pool.query(
+            'SELECT id, f_syspatient, f_sysdoctor, attached_doc_url FROM patient_allx_implant WHERE id = ? LIMIT 1',
+            [poseId]
+        );
+        if (rows.length === 0) return res.status(404).json({ message: "Pose introuvable." });
+        const pose = rows[0];
+
+        // 🛡️ Filtrage rôle : admin OK, sinon docteur lié au patient
+        if (sysdoctor && pose.f_sysdoctor !== sysdoctor) {
+            const [link] = await pool.query(
+                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
+                [pose.f_syspatient, sysdoctor]
+            );
+            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
+        }
+
+        // Supprime le fichier disque si présent (et stocké sous /uploads/)
+        if (pose.attached_doc_url && pose.attached_doc_url.startsWith('/uploads/')) {
+            const filename = pose.attached_doc_url.replace('/uploads/', '');
+            if (/^[A-Za-z0-9._-]+$/.test(filename)) {
+                const filePath = path.join(__dirname, 'uploads', filename);
+                fs.unlink(filePath, (err) => {
+                    if (err && err.code !== 'ENOENT') console.warn("Échec suppression fichier :", err.message);
+                });
+            }
+        }
+
+        await pool.query('DELETE FROM patient_allx_implant WHERE id = ?', [poseId]);
+        res.json({ message: "Pose supprimée." });
+    } catch (err) {
+        console.error("Erreur suppression pose :", err);
+        res.status(500).json({ message: "Erreur lors de la suppression." });
+    }
+});
+
+// 🗑️ Supprimer un document général (table patient_documents).
+app.delete('/api/documents/:id', authenticateToken, audit('delete_document', 'document', req => req.params.id), async (req, res) => {
+    if (!featureFlags.patientDocuments) return res.status(503).json({ message: "Table indisponible." });
+    const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+
+    const docId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(docId)) return res.status(400).json({ message: "Identifiant invalide." });
+
+    try {
+        const [rows] = await pool.query(
+            'SELECT id, f_syspatient, f_sysdoctor, attached_doc_url FROM patient_documents WHERE id = ? LIMIT 1',
+            [docId]
+        );
+        if (rows.length === 0) return res.status(404).json({ message: "Document introuvable." });
+        const docu = rows[0];
+
+        if (sysdoctor && docu.f_sysdoctor !== sysdoctor) {
+            const [link] = await pool.query(
+                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
+                [docu.f_syspatient, sysdoctor]
+            );
+            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
+        }
+
+        if (docu.attached_doc_url && docu.attached_doc_url.startsWith('/uploads/')) {
+            const filename = docu.attached_doc_url.replace('/uploads/', '');
+            if (/^[A-Za-z0-9._-]+$/.test(filename)) {
+                const filePath = path.join(__dirname, 'uploads', filename);
+                fs.unlink(filePath, (err) => {
+                    if (err && err.code !== 'ENOENT') console.warn("Échec suppression fichier :", err.message);
+                });
+            }
+        }
+
+        await pool.query('DELETE FROM patient_documents WHERE id = ?', [docId]);
+        res.json({ message: "Document supprimé." });
+    } catch (err) {
+        console.error("Erreur suppression document :", err);
+        res.status(500).json({ message: "Erreur lors de la suppression." });
     }
 });
 
@@ -1682,27 +1899,55 @@ app.get('/api/tracabilite', authenticateToken, async (req, res) => {
     try {
         // 🔒 SÉCURISÉ : On lit l'identité depuis le vigile !
         const sysdoctor = req.user.f_sysdoctor;
-        const syspatient = req.user.f_syspatient; 
-        
-        const docVerifCol = featureFlags.docVerification ? ', pi.doc_verification' : '';
-        let sql = `
-            SELECT p.first_name, p.last_name, pi.date_treatment, pi.tooth_palmer_number,
-                   pi.batch_number, pi.expiry_date, pi.b_failureswitch, pi.comment,
-                   pi.attached_doc_url${docVerifCol}
+        const syspatient = req.user.f_syspatient;
+
+        // 🔑 pi.id requis côté frontend pour les actions Re-vérifier / Supprimer.
+        // 📚 On retourne 2 sources unifiées :
+        //    - kind='pose'     → patient_allx_implant (Fiche de Pose, OCR comparable)
+        //    - kind='document' → patient_documents     (Carte Patient, Certificat de Lot, Autre)
+        const poseVerif = featureFlags.docVerification ? 'pi.doc_verification' : 'NULL';
+
+        // 🔧 COLLATE forcé : patient_allx_implant (utf8mb4_unicode_ci) et patient_documents
+        //    (utf8mb4_0900_ai_ci) ont des collations différentes — sans cast, le UNION
+        //    échoue avec ER_CANT_AGGREGATE_NCOLLATIONS.
+        const COLL = 'COLLATE utf8mb4_unicode_ci';
+        const sqlPoses = `
+            SELECT 'pose' ${COLL} AS kind, pi.id,
+                   CAST(NULL AS CHAR(100)) ${COLL} AS type_document,
+                   p.first_name, p.last_name, pi.date_treatment,
+                   pi.tooth_palmer_number, pi.batch_number, pi.expiry_date,
+                   pi.b_failureswitch, pi.comment, pi.attached_doc_url,
+                   ${poseVerif} AS doc_verification
             FROM patient_allx_implant pi
             JOIN patients p ON pi.f_syspatient = p.id
+            ${syspatient ? 'WHERE pi.f_syspatient = ?' : sysdoctor ? 'WHERE pi.f_sysdoctor = ?' : ''}
         `;
-        let params = [];
 
-        if (syspatient) {
-            sql += ` WHERE pi.f_syspatient = ?`;
-            params.push(syspatient);
-        } else if (sysdoctor) {
-            sql += ` WHERE pi.f_sysdoctor = ?`;
-            params.push(sysdoctor);
+        let sql;
+        const params = [];
+        if (sysdoctor || syspatient) params.push(syspatient || sysdoctor);
+
+        if (featureFlags.patientDocuments) {
+            const sqlDocs = `
+                SELECT 'document' ${COLL} AS kind, pd.id,
+                       CONVERT(pd.type_document USING utf8mb4) ${COLL} AS type_document,
+                       p.first_name, p.last_name, pd.datetime_insert AS date_treatment,
+                       CAST(NULL AS UNSIGNED) AS tooth_palmer_number,
+                       CAST(NULL AS CHAR(50)) ${COLL} AS batch_number,
+                       CAST(NULL AS DATE) AS expiry_date,
+                       CAST(NULL AS SIGNED) AS b_failureswitch,
+                       CONVERT(pd.comment USING utf8mb4) ${COLL} AS comment,
+                       CONVERT(pd.attached_doc_url USING utf8mb4) ${COLL} AS attached_doc_url,
+                       pd.doc_verification
+                FROM patient_documents pd
+                JOIN patients p ON pd.f_syspatient = p.id
+                ${syspatient ? 'WHERE pd.f_syspatient = ?' : sysdoctor ? 'WHERE pd.f_sysdoctor = ?' : ''}
+            `;
+            sql = `(${sqlPoses}) UNION ALL (${sqlDocs}) ORDER BY date_treatment DESC`;
+            if (sysdoctor || syspatient) params.push(syspatient || sysdoctor);
+        } else {
+            sql = `${sqlPoses} ORDER BY pi.date_treatment DESC`;
         }
-        
-        sql += ` ORDER BY pi.date_treatment DESC`;
 
         const [registre] = await pool.query(sql, params);
         res.status(200).json(registre);
