@@ -4,19 +4,28 @@ import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, Badge, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
+import useBarcodeScanner from '../lib/useBarcodeScanner';
+import { choisirCodeRecherche } from '../lib/gs1';
 
 export default function ScannerImplant({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
   const [codeScan, setCodeScan] = useState('');
-  const [isScanning, setIsScanning] = useState(true);
+  const [scannerActif, setScannerActif] = useState(true);
+  const [dernierScan, setDernierScan] = useState(null); // { code, gs1, when }
   const [resultats, setResultats] = useState(null);
   const [recherche, setRecherche] = useState(false);
 
   const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
-  const lancerRecherche = async (code) => {
-    if (!code) return;
+  const lancerRecherche = async (codeBrut) => {
+    if (!codeBrut) return;
+
+    // 📦 Si on reconnaît du GS1 (Datamatrix UDI), on extrait la clé la plus précise.
+    const { code, gs1 } = choisirCodeRecherche(codeBrut);
+    setDernierScan({ code: codeBrut, gs1, when: Date.now() });
+    setCodeScan(code);
+
     setRecherche(true);
     setResultats(null);
     try {
@@ -44,6 +53,11 @@ export default function ScannerImplant({ onOpenCmdK }) {
     }
   };
 
+  // 🔌 Wedge clavier : intercepte les rafales rapides du scanner Bluetooth HID.
+  useBarcodeScanner((codeBrut) => {
+    lancerRecherche(codeBrut);
+  }, { actif: scannerActif });
+
   const handleManualSubmit = (e) => {
     e.preventDefault();
     lancerRecherche(codeScan.trim());
@@ -55,7 +69,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
       <PageHeader
         breadcrumbs={['Traçabilité', 'Scanner']}
         title="Scanner un implant"
-        subtitle="Lisez l'étiquette UDI ou saisissez le numéro de lot manuellement"
+        subtitle="Utilisez votre douchette Bluetooth ou saisissez le code manuellement"
         actions={<Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate(-1)}>Retour</Button>}
       />
 
@@ -65,20 +79,22 @@ export default function ScannerImplant({ onOpenCmdK }) {
           <Card>
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Lecture optique</div>
-              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Code-barres / Datamatrix</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Douchette Bluetooth</div>
             </div>
             <p style={{ color: 'var(--ink-3)', fontSize: 13, marginBottom: 18 }}>
-              Placez le code EAN14, Datamatrix ou GMDN de l'implant devant la caméra ou utilisez votre douchette.
+              Scannez le code-barres ou le Datamatrix UDI de la boîte d'implant — le résultat s'affiche automatiquement.
             </p>
 
             <div style={{
               width: '100%', height: 260, borderRadius: 12,
               position: 'relative', overflow: 'hidden',
-              background: 'linear-gradient(135deg, oklch(0.20 0.04 165), oklch(0.16 0.012 240))',
+              background: scannerActif
+                ? 'linear-gradient(135deg, oklch(0.20 0.04 165), oklch(0.16 0.012 240))'
+                : 'linear-gradient(135deg, oklch(0.20 0.012 240), oklch(0.16 0.012 240))',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               border: '1px solid var(--border)',
             }}>
-              {isScanning ? (
+              {scannerActif ? (
                 <>
                   <div style={{ position: 'absolute', width: 220, height: 130, border: '2px solid rgba(180, 220, 200, 0.85)', borderRadius: 10 }} />
                   <div style={{
@@ -87,24 +103,48 @@ export default function ScannerImplant({ onOpenCmdK }) {
                     top: '50%', transform: 'translateY(-50%)',
                     animation: 'scan 2s infinite alternate',
                   }} />
-                  <div style={{ position: 'absolute', top: 12, left: 14, fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'rgba(255,255,255,0.7)', letterSpacing: '0.08em' }}>SCAN · LIVE</div>
+                  <div style={{ position: 'absolute', top: 12, left: 14, fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'rgba(255,255,255,0.7)', letterSpacing: '0.08em' }}>SCANNER · LIVE</div>
                   <div style={{ position: 'absolute', bottom: 12, right: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ width: 6, height: 6, borderRadius: 999, background: '#9ee5c5', animation: 'pulse 1.6s infinite' }} />
-                    <span className="mono" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)' }}>READY</span>
+                    <span className="mono" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)' }}>EN ATTENTE</span>
                   </div>
+                  {dernierScan && (
+                    <div style={{
+                      position: 'absolute', top: 12, right: 14,
+                      fontFamily: 'var(--font-mono)', fontSize: 10.5,
+                      color: 'rgba(180, 220, 200, 0.95)',
+                      background: 'rgba(0,0,0,0.35)', padding: '4px 8px', borderRadius: 6,
+                      maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>
+                      ✓ {dernierScan.code}
+                    </div>
+                  )}
+                  {dernierScan?.gs1 && (
+                    <div style={{
+                      position: 'absolute', bottom: 12, left: 14,
+                      fontFamily: 'var(--font-mono)', fontSize: 10,
+                      color: 'rgba(255,255,255,0.7)',
+                      background: 'rgba(0,0,0,0.35)', padding: '4px 8px', borderRadius: 6,
+                    }}>
+                      GS1 reconnu
+                      {dernierScan.gs1.ean14 && ` · EAN ${dernierScan.gs1.ean14}`}
+                      {dernierScan.gs1.lot && ` · Lot ${dernierScan.gs1.lot}`}
+                      {dernierScan.gs1.peremption && ` · Exp ${dernierScan.gs1.peremption}`}
+                    </div>
+                  )}
                 </>
               ) : (
-                <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>Caméra désactivée</p>
+                <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13 }}>Scanner désactivé</p>
               )}
             </div>
 
             <div style={{ marginTop: 18 }}>
               <Button
-                onClick={() => setIsScanning(!isScanning)}
-                variant={isScanning ? 'danger' : 'primary'}
-                leading={<Icon name={isScanning ? 'x' : 'qr'} size={13} />}
+                onClick={() => setScannerActif(!scannerActif)}
+                variant={scannerActif ? 'danger' : 'primary'}
+                leading={<Icon name={scannerActif ? 'x' : 'qr'} size={13} />}
               >
-                {isScanning ? 'Arrêter la caméra' : 'Activer la caméra'}
+                {scannerActif ? 'Désactiver le scanner' : 'Activer le scanner'}
               </Button>
             </div>
           </Card>
@@ -123,6 +163,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
                 EAN14, référence ou numéro de lot
               </label>
               <Input
+                autoFocus
                 value={codeScan}
                 onChange={(e) => setCodeScan(e.target.value)}
                 placeholder="Ex: 03701045... ou L123456789"
