@@ -259,12 +259,18 @@ export default function Tracabilite({ onOpenCmdK }) {
                   )}
                 </div>
                 <div className="num serif" style={{ fontSize: 16, fontWeight: 500, color: 'var(--accent)' }}>{item.tooth_palmer_number || '—'}</div>
-                <div className="mono" style={{ fontSize: 12 }}>{item.batch_number || '—'}</div>
+                <div className="mono" style={{ fontSize: 12 }}>
+                  {item.batch_number === 'À COMPLÉTER'
+                    ? <span style={{ color: 'var(--warn)', fontStyle: 'italic' }}>—</span>
+                    : (item.batch_number || '—')}
+                </div>
                 <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.expiry_date)}</div>
                 <div>
                   {estDoc
                     ? <Badge tone="default" dot>Document</Badge>
-                    : failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}
+                    : item.batch_number === 'À COMPLÉTER'
+                      ? <Badge tone="warn" dot>À compléter</Badge>
+                      : failed ? <Badge tone="danger" dot>Échec</Badge> : <Badge tone="accent" dot>Succès</Badge>}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   {item.attached_doc_url ? (
