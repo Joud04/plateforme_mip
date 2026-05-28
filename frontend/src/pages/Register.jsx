@@ -20,6 +20,9 @@ export default function Register() {
     medical_assoc_number: '',
     f_country: '1',
   });
+  // ✅ Consentement RGPD obligatoire — checkbox séparée du formData
+  //    (envoyée séparément au backend pour rester explicite).
+  const [consentement, setConsentement] = useState(false);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -29,10 +32,14 @@ export default function Register() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    if (!consentement) {
+      setErrorMsg("Veuillez accepter les CGU et la politique de confidentialité.");
+      return;
+    }
     try {
       const reponse = await fetch(`${API_URL}/api/register`, { credentials: 'include', method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData), });
+        body: JSON.stringify({ ...formData, consent_cgu: true }), });
       const data = await reponse.json();
 
       if (reponse.ok) {
@@ -141,6 +148,24 @@ export default function Register() {
               <Input type="password" name="password" required value={formData.password} onChange={handleChange} placeholder="••••••••" leading={<Icon name="lock" size={15} />} style={{ height: 42 }} />
             </div>
 
+            <label style={{
+              display: 'flex', alignItems: 'flex-start', gap: 10,
+              marginBottom: 18, fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.5,
+              cursor: 'pointer',
+            }}>
+              <input
+                type="checkbox"
+                checked={consentement}
+                onChange={(e) => setConsentement(e.target.checked)}
+                style={{ marginTop: 2, accentColor: 'var(--accent)', cursor: 'pointer' }}
+              />
+              <span>
+                J'accepte les <Link to="/cgu" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>Conditions Générales d'Utilisation</Link>{' '}
+                et la <Link to="/politique-confidentialite" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>politique de confidentialité</Link>{' '}
+                (hébergement HDS, RGPD).
+              </span>
+            </label>
+
             {errorMsg && (
               <div style={{
                 padding: '10px 12px', marginBottom: 16,
@@ -158,6 +183,14 @@ export default function Register() {
 
           <div style={{ marginTop: 22, fontSize: 13, color: 'var(--ink-3)', textAlign: 'center' }}>
             Déjà un compte ? <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 500 }}>Se connecter</Link>
+          </div>
+
+          <div style={{ marginTop: 20, display: 'flex', gap: 14, fontSize: 11.5, color: 'var(--ink-4)', justifyContent: 'center' }}>
+            <Link to="/mentions-legales" style={{ color: 'var(--ink-4)', textDecoration: 'none' }}>Mentions légales</Link>
+            <span>·</span>
+            <Link to="/cgu" style={{ color: 'var(--ink-4)', textDecoration: 'none' }}>CGU</Link>
+            <span>·</span>
+            <Link to="/politique-confidentialite" style={{ color: 'var(--ink-4)', textDecoration: 'none' }}>Confidentialité</Link>
           </div>
         </div>
       </div>

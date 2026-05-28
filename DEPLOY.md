@@ -1,5 +1,8 @@
 # Déploiement MIP — Production HDS
 
+> 📘 **Guide step-by-step pour notre hébergeur Secure4all (Hestia)** : voir [DEPLOY-HDS.md](./DEPLOY-HDS.md).
+> Le présent document liste les conventions et la checklist sécurité ; **DEPLOY-HDS.md** te conduit clic-par-clic depuis le panneau Hestia.
+
 Plateforme conçue pour un hébergement HDS (Hébergeur de Données de Santé). Ce document liste ce qu'il faut configurer avant la mise en production.
 
 ## 1. Variables d'environnement obligatoires

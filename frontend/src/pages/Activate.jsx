@@ -22,6 +22,7 @@ export default function Activate() {
     const [passwordConfirm, setPasswordConfirm] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [formError, setFormError] = useState('');
+    const [consentement, setConsentement] = useState(false);
 
     // 🔎 Au montage : vérifier la validité du token et récupérer le prénom/nom du patient.
     useEffect(() => {
@@ -58,6 +59,10 @@ export default function Activate() {
     const handleSubmit = async (e) => {
         e.preventDefault();
         setFormError('');
+        if (!consentement) {
+            setFormError("Veuillez accepter les CGU et la politique de confidentialité.");
+            return;
+        }
         if (password.length < 12) {
             setFormError("Mot de passe : 12 caractères minimum.");
             return;
@@ -72,7 +77,7 @@ export default function Activate() {
                 credentials: 'include',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token, username, password }),
+                body: JSON.stringify({ token, username, password, consent_cgu: true }),
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok) {
@@ -171,6 +176,24 @@ export default function Activate() {
                                         style={{ height: 42 }}
                                     />
                                 </div>
+
+                                <label style={{
+                                    display: 'flex', alignItems: 'flex-start', gap: 10,
+                                    marginBottom: 18, fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.5,
+                                    cursor: 'pointer',
+                                }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={consentement}
+                                        onChange={(e) => setConsentement(e.target.checked)}
+                                        style={{ marginTop: 2, accentColor: 'var(--accent)', cursor: 'pointer' }}
+                                    />
+                                    <span>
+                                        J'accepte les <Link to="/cgu" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>CGU</Link>{' '}
+                                        et la <Link to="/politique-confidentialite" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>politique de confidentialité</Link>{' '}
+                                        (mes données de santé sont hébergées chez un hébergeur HDS certifié).
+                                    </span>
+                                </label>
 
                                 {formError && (
                                     <div style={{

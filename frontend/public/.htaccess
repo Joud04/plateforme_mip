@@ -1,0 +1,87 @@
+# ======================================================================
+# MIP — Configuration Apache pour le frontend statique
+# ======================================================================
+# Ce fichier est copié tel quel dans dist/ au build Vite. Apache (chez Hestia)
+# le lit pour gérer le routing SPA, forcer HTTPS et appliquer les headers HDS.
+# ======================================================================
+
+# --- 1. Forcer HTTPS ----------------------------------------------------
+# Redirige toute requête HTTP vers HTTPS (le panneau Hestia gère le certif
+# Let's Encrypt). À activer UNIQUEMENT après avoir activé SSL dans Hestia,
+# sinon boucle de redirection.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !https
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+# --- 2. SPA routing -----------------------------------------------------
+# Toute URL qui ne correspond pas à un fichier réel renvoie vers index.html.
+# Indispensable pour React Router (sans ça, /patients/123 → 404).
+# Exception : on laisse passer /api/* vers le backend Node (proxy géré au
+# niveau vhost Apache ou nginx, pas ici).
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+    RewriteRule ^index\.html$ - [L]
+    RewriteCond %{REQUEST_URI} !^/api/
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule . /index.html [L]
+</IfModule>
+
+# --- 3. Headers de sécurité (HDS) ---------------------------------------
+# Helmet les pose côté API ; on les pose AUSSI sur le static pour cohérence.
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+    # HSTS : 6 mois, inclure sous-domaines. À activer après confirmation HTTPS OK.
+    Header always set Strict-Transport-Security "max-age=15552000; includeSubDomains"
+    # Pas de référent à des origines tierces
+    Header unset X-Powered-By
+</IfModule>
+
+# --- 4. Cache statique (perf) ------------------------------------------
+# Les assets Vite ont un hash dans le nom → cache long sans risque d'obsolète.
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/svg+xml         "access plus 1 year"
+    ExpiresByType image/png             "access plus 1 year"
+    ExpiresByType image/jpeg            "access plus 1 year"
+    ExpiresByType image/webp            "access plus 1 year"
+    ExpiresByType text/css              "access plus 1 year"
+    ExpiresByType application/javascript "access plus 1 year"
+    ExpiresByType font/woff2            "access plus 1 year"
+    # index.html : pas de cache (point d'entrée SPA, doit refléter dernier build)
+    ExpiresByType text/html             "access plus 0 seconds"
+</IfModule>
+
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js|svg|png|jpg|jpeg|webp|woff2|woff)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+    <FilesMatch "index\.html$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </FilesMatch>
+</IfModule>
+
+# --- 5. Compression -----------------------------------------------------
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css
+    AddOutputFilterByType DEFLATE application/javascript application/json
+    AddOutputFilterByType DEFLATE image/svg+xml font/woff2
+</IfModule>
+
+# --- 6. Bloquer accès aux fichiers sensibles ---------------------------
+# (par sécurité — ces fichiers ne devraient JAMAIS être uploadés mais on durcit)
+<FilesMatch "^\.(env|git|htaccess|htpasswd)|\.log$|\.sql$|\.bak$">
+    Require all denied
+</FilesMatch>
+
+# --- 7. Type MIME corrects ---------------------------------------------
+AddType application/javascript .mjs
+AddType image/svg+xml .svg
+AddType font/woff2 .woff2

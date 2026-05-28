@@ -36,6 +36,13 @@ if (process.env.JWT_SECRET.length < 32) {
 }
 const SECRET_KEY = process.env.JWT_SECRET;
 
+// 🔒 Coût bcrypt — HDS recommande ≥ 12 (≈ 250 ms par hash, dissuade le brute-force).
+//    Ne pas descendre en dessous en prod. Tunable via env BCRYPT_ROUNDS si besoin (tests).
+const BCRYPT_ROUNDS = parseInt(process.env.BCRYPT_ROUNDS || '12', 10);
+if (IS_PRODUCTION && BCRYPT_ROUNDS < 12) {
+    throw new Error(`BCRYPT_ROUNDS=${BCRYPT_ROUNDS} insuffisant en production HDS (≥ 12 requis).`);
+}
+
 // 🛡️ Headers de sécurité (XSS, clickjacking, MIME-sniffing, HSTS si HTTPS, etc.)
 app.use(helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' }, // pour servir /uploads vers le frontend
@@ -96,6 +103,9 @@ const schemas = {
         medical_assoc_number: z.string().max(50).optional().nullable(),
         f_country: z.union([z.string(), z.number()]).optional().nullable(),
         activation_code: z.string().max(20).optional().nullable(),
+        // ✅ RGPD — consentement obligatoire (le frontend ne doit jamais l'envoyer sans coché).
+        //    Si absent ou false → 400. Stocké en BDD via colonne consent_cgu_datetime.
+        consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
     }),
     forgotPassword: z.object({ email: z.string().email().max(120) }),
     resetPassword: z.object({ token: z.string().min(10).max(2000), newPassword: motDePasseSchema }),
@@ -103,6 +113,8 @@ const schemas = {
         token: z.string().min(32).max(200),
         username: z.string().min(2).max(80),
         password: motDePasseSchema,
+        // ✅ RGPD — consentement obligatoire pour l'activation patient
+        consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
     }),
     invitationPreview: z.object({ token: z.string().min(32).max(200) }),
     patientCreate: z.object({
@@ -185,16 +197,24 @@ async function envoyerEmail({ to, subject, html }) {
     }
 }
 
-// Configuration de la connexion à la base de données
-const pool = mysql.createPool({
+// Configuration de la connexion à la base de données.
+// 🔒 SSL optionnel : activer DB_SSL=true si le serveur MySQL exige TLS (HDS managé).
+//    DB_SSL_REJECT_UNAUTHORIZED=false uniquement si certificat auto-signé (à éviter en prod).
+const dbConfig = {
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
     waitForConnections: true,
     connectionLimit: 10,
-    queueLimit: 0
-});
+    queueLimit: 0,
+};
+if (process.env.DB_SSL === 'true') {
+    dbConfig.ssl = {
+        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+    };
+}
+const pool = mysql.createPool(dbConfig);
 
 // 🚦 Détection au démarrage des colonnes ajoutées par les migrations.
 //    Permet à l'app de fonctionner avant ET après application des migrations.
@@ -213,6 +233,7 @@ const featureFlags = {
     patientConsent: false,      // colonnes consent_share_with_partners sur patients
     auditLogSource: false,      // colonne audit_log.source — distinguer mip_ui / weclever / ...
     implantNullableLot: false,  // patient_allx_implant.batch_number rendu NULLABLE pour pré-actes WeClever
+    userConsentCgu: false,      // users.consent_cgu_datetime — RGPD (user_consent_cgu.sql)
 };
 
 async function detecterColonne(table, colonne) {
@@ -242,6 +263,7 @@ async function detecterTable(table) {
     featureFlags.externalIdMapping     = await detecterColonne('patients', 'external_id');
     featureFlags.patientConsent        = await detecterColonne('patients', 'consent_share_with_partners');
     featureFlags.auditLogSource        = await detecterColonne('audit_log', 'source');
+    featureFlags.userConsentCgu        = await detecterColonne('users', 'consent_cgu_datetime');
     {
         // Détecte si batch_number est NULLABLE (oui si la migration external_integrations est appliquée)
         try {
@@ -254,6 +276,18 @@ async function detecterTable(table) {
     if (desactivees.length > 0) {
         console.warn(`⚠️  Migrations non appliquées — fonctionnalités dégradées : ${desactivees.join(', ')}`);
         console.warn(`    Voir backend/migrations/ pour activer ces fonctionnalités.`);
+
+        // 🛡️ En production HDS, refuser de démarrer si une migration critique manque.
+        //    audit_log est obligatoire (traçabilité HDS), userIsActive est obligatoire
+        //    (verrouillage de compte), patientInvitations aussi (workflow patient sécurisé).
+        const MIGRATIONS_CRITIQUES = ['auditLogTable', 'userIsActive', 'patientInvitations'];
+        const critiquesManquantes = MIGRATIONS_CRITIQUES.filter(m => !featureFlags[m]);
+        if (IS_PRODUCTION && critiquesManquantes.length > 0) {
+            console.error(`\n❌ Démarrage refusé en production : migrations critiques manquantes : ${critiquesManquantes.join(', ')}`);
+            console.error(`   Appliquez TOUTES les migrations du dossier backend/migrations/ avant de relancer.`);
+            console.error(`   Voir DEPLOY-HDS.md pour le détail.\n`);
+            process.exit(1);
+        }
     } else {
         console.log("✅ Toutes les migrations sont appliquées.");
     }
@@ -1384,13 +1418,21 @@ app.post('/api/invitation/consume', limiteurMotDePasse, valider(schemas.invitati
             return res.status(400).json({ message: "Email manquant sur le dossier patient. Contactez votre praticien." });
         }
 
-        const hashedPassword = await bcrypt.hash(password, 10);
+        const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-        // Création du compte utilisateur + consommation de l'invitation
-        await pool.query(
-            'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)',
-            [username, emailCompte, hashedPassword, inv.f_syspatient]
-        );
+        // Création du compte utilisateur + consommation de l'invitation.
+        // ✅ Stocke la date de consentement RGPD si la colonne existe.
+        if (featureFlags.userConsentCgu) {
+            await pool.query(
+                'INSERT INTO users (username, email, password, f_syspatient, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())',
+                [username, emailCompte, hashedPassword, inv.f_syspatient]
+            );
+        } else {
+            await pool.query(
+                'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)',
+                [username, emailCompte, hashedPassword, inv.f_syspatient]
+            );
+        }
         await pool.query(
             'UPDATE patient_invitations SET consumed_at = NOW(), consumed_ip = ? WHERE id = ?',
             [req.ip || null, inv.id]
@@ -1411,8 +1453,7 @@ app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (
     try {
         const { username, email, password, role, civility, medical_assoc_number, f_country } = req.body;
 
-        const saltRounds = 10;
-        const hashedPassword = await bcrypt.hash(password, saltRounds);
+        const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
         if (role === 'patient') {
             // 🔑 Depuis la mise en place du lien magique (table patient_invitations),
@@ -1473,8 +1514,18 @@ app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (
             
             const newDoctorId = doctorResult.insertId;
 
-            const sqlInsertUser = 'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)';
-            await pool.query(sqlInsertUser, [username, email, hashedPassword, newDoctorId]);
+            // ✅ Insère le user en stockant la date de consentement RGPD si la migration est appliquée.
+            if (featureFlags.userConsentCgu) {
+                await pool.query(
+                    'INSERT INTO users (username, email, password, f_sysdoctor, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())',
+                    [username, email, hashedPassword, newDoctorId]
+                );
+            } else {
+                await pool.query(
+                    'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)',
+                    [username, email, hashedPassword, newDoctorId]
+                );
+            }
 
             return res.status(201).json({ message: 'Compte Docteur créé avec succès !' });
 
@@ -2099,8 +2150,7 @@ app.put('/api/user/profile', authenticateToken, async (req, res) => {
             if (updates.password.length < 12 || !/[a-zA-Z]/.test(updates.password) || !/[0-9]/.test(updates.password)) {
                 return res.status(400).json({ message: "Mot de passe : 12 caractères minimum, au moins une lettre et un chiffre." });
             }
-            const saltRounds = 10;
-            const hashedPassword = await bcrypt.hash(updates.password, saltRounds);
+            const hashedPassword = await bcrypt.hash(updates.password, BCRYPT_ROUNDS);
             await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, id]);
         }
 
@@ -2270,8 +2320,8 @@ app.post('/api/reset-password', limiteurMotDePasse, valider(schemas.resetPasswor
     const { token, newPassword } = req.body;
     try {
         const decoded = jwt.verify(token, SECRET_KEY);
-        const hashedPassword = await bcrypt.hash(newPassword, 10);
-        
+        const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+
         await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, decoded.id]);
         res.json({ message: "Mot de passe modifié avec succès !" });
     } catch (error) {
@@ -2829,14 +2879,28 @@ app.get('/api/consent/confirm', async (req, res) => {
     }
 });
 
-// 🏥 Healthcheck — utilisé par le load balancer / monitoring HDS
+// 🏥 Healthcheck — utilisé par le load balancer / monitoring HDS.
+//    Renvoie 200 si la DB répond, 503 sinon. Détails utiles pour le debug
+//    (env, uptime, featureFlags actives) mais aucune info sensible (pas de creds, pas de versions précises).
 app.get('/api/health', async (req, res) => {
+    const start = Date.now();
+    let dbOk = false;
     try {
         await pool.query('SELECT 1');
-        res.json({ status: 'ok', uptime: process.uptime() });
-    } catch {
-        res.status(503).json({ status: 'degraded', message: 'Database unavailable' });
+        dbOk = true;
+    } catch (err) {
+        console.error("/api/health : DB KO", err.code || err.message);
     }
+    const payload = {
+        status: dbOk ? 'ok' : 'degraded',
+        env: IS_PRODUCTION ? 'production' : 'development',
+        uptime_seconds: Math.round(process.uptime()),
+        db: dbOk ? 'ok' : 'down',
+        db_latency_ms: Date.now() - start,
+        features: featureFlags,
+        timestamp: new Date().toISOString(),
+    };
+    res.status(dbOk ? 200 : 503).json(payload);
 });
 
 // 🛡️ Error handler global — masque les stack traces en prod, log côté serveur uniquement.

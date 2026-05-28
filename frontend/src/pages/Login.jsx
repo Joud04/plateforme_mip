@@ -114,6 +114,14 @@ export default function Login({ onLogin }) {
             <span>·</span>
             <span>ISO 27001</span>
           </div>
+
+          <div style={{ marginTop: 16, display: 'flex', gap: 14, fontSize: 11.5, color: 'var(--ink-4)' }}>
+            <Link to="/mentions-legales" style={{ color: 'var(--ink-4)', textDecoration: 'none' }}>Mentions légales</Link>
+            <span>·</span>
+            <Link to="/cgu" style={{ color: 'var(--ink-4)', textDecoration: 'none' }}>CGU</Link>
+            <span>·</span>
+            <Link to="/politique-confidentialite" style={{ color: 'var(--ink-4)', textDecoration: 'none' }}>Confidentialité</Link>
+          </div>
         </div>
       </div>
 

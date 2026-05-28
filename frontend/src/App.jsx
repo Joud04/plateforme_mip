@@ -27,6 +27,7 @@ import Feedback from './pages/Feedback';
 import Articles from './pages/Articles';
 import ArticleDetail from './pages/ArticleDetail';
 import Login from './pages/Login';
+import { MentionsLegales, CGU, Confidentialite } from './pages/Legal';
 
 function App() {
   // Init optimiste depuis localStorage 'user' (rendu rapide), puis validation via /api/me (cookie httpOnly).
@@ -82,6 +83,9 @@ function App() {
             <Route path="/activate" element={<Activate />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/mentions-legales" element={<MentionsLegales />} />
+            <Route path="/cgu" element={<CGU />} />
+            <Route path="/politique-confidentialite" element={<Confidentialite />} />
             <Route path="*" element={<Navigate to="/login" />} />
           </Routes>
         </Router>
@@ -106,6 +110,9 @@ function App() {
             <Route path="/feedback" element={<Feedback />} />
             <Route path="/articles" element={<Articles />} />
             <Route path="/articles/:id" element={<ArticleDetail />} />
+            <Route path="/mentions-legales" element={<MentionsLegales />} />
+            <Route path="/cgu" element={<CGU />} />
+            <Route path="/politique-confidentialite" element={<Confidentialite />} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
         </Router>
@@ -136,6 +143,9 @@ function App() {
               <Route path="/feedback" element={<Feedback onOpenCmdK={() => setCmdkOpen(true)} />} />
               <Route path="/articles" element={<Articles onOpenCmdK={() => setCmdkOpen(true)} />} />
               <Route path="/articles/:id" element={<ArticleDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
+              <Route path="/mentions-legales" element={<MentionsLegales />} />
+              <Route path="/cgu" element={<CGU />} />
+              <Route path="/politique-confidentialite" element={<Confidentialite />} />
               <Route path="/login" element={<Navigate to="/" />} />
               <Route path="/register" element={<Navigate to="/" />} />
               <Route path="*" element={<Navigate to="/" />} />
