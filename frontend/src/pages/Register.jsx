@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { Button, Input, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
@@ -7,7 +7,21 @@ import { API_URL } from '../lib/api';
 export default function Register() {
   const navigate = useNavigate();
   const { push } = useToast();
+  const [searchParams] = useSearchParams();
   const [errorMsg, setErrorMsg] = useState('');
+
+  // 🔀 Plateforme uniquement accessible par paiement : toute inscription docteur DOIT
+  //    passer par /abonnement/inscription (wizard atomique compte + mandat). On
+  //    redirige systématiquement, avec le plan en query si présent. Les patients sont
+  //    gérés via /activate (lien magique reçu par email du praticien).
+  const planChoisi = searchParams.get('plan') || '';
+  useEffect(() => {
+    if (planChoisi) {
+      navigate(`/abonnement/inscription?plan=${encodeURIComponent(planChoisi)}`, { replace: true });
+    } else {
+      navigate('/abonnement', { replace: true });
+    }
+  }, [planChoisi, navigate]);
 
   // 🩺 Cette page ne gère plus que l'inscription Docteur.
   //    Les patients reçoivent un lien magique (`/activate?token=...`) de leur praticien.
@@ -42,12 +56,39 @@ export default function Register() {
         body: JSON.stringify({ ...formData, consent_cgu: true }), });
       const data = await reponse.json();
 
-      if (reponse.ok) {
-        push('Compte créé avec succès', { tone: 'success' });
-        navigate('/login');
-      } else {
+      if (!reponse.ok) {
         setErrorMsg(data.message || 'Erreur lors de la création du compte.');
+        return;
       }
+
+      // 🔑 Auto-login : on enchaîne avec /api/login pour récupérer le cookie de session
+      //    et le token, puis on redirige vers /abonnement/paiement avec le plan choisi
+      //    (ou /login en cas d'échec inattendu de l'auto-login).
+      try {
+        const resLogin = await fetch(`${API_URL}/api/login`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: formData.email, password: formData.password }),
+        });
+        if (resLogin.ok) {
+          const loginData = await resLogin.json();
+          localStorage.setItem('token', loginData.token);
+          localStorage.setItem('user', JSON.stringify(loginData.user));
+          push('Compte créé. Tu es connecté.', { tone: 'success' });
+          // Si un plan était choisi en amont → on enchaîne vers le formulaire de paiement.
+          if (planChoisi) {
+            window.location.assign(`/abonnement/paiement?plan=${encodeURIComponent(planChoisi)}`);
+          } else {
+            window.location.assign('/abonnement');
+          }
+          return;
+        }
+      } catch { /* fallback ci-dessous */ }
+
+      // Auto-login KO (cas rare) : on bascule vers /login pour que l'utilisateur retape.
+      push('Compte créé. Connecte-toi pour continuer.', { tone: 'success' });
+      navigate(planChoisi ? `/login?next=${encodeURIComponent(`/abonnement/paiement?plan=${planChoisi}`)}` : '/login');
     } catch (erreur) {
       console.error('Erreur de connexion :', erreur);
       setErrorMsg('Impossible de contacter le serveur.');
@@ -80,6 +121,7 @@ export default function Register() {
           <p style={{ color: 'var(--ink-3)', fontSize: 14, marginBottom: 32 }}>
             Rejoignez MIP pour gérer votre traçabilité implantaire.
           </p>
+
 
           <form onSubmit={handleSubmit}>
             <div style={{

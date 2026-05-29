@@ -25,6 +25,7 @@ import Activate from './pages/Activate';
 import AdminPanel from './pages/AdminPanel';
 import AdminAbonnements from './pages/AdminAbonnements';
 import Abonnement from './pages/Abonnement';
+import AbonnementInscription from './pages/AbonnementInscription';
 import AbonnementPaiement from './pages/AbonnementPaiement';
 import Feedback from './pages/Feedback';
 import Articles from './pages/Articles';
@@ -91,6 +92,11 @@ function App() {
       <ToastProvider>
         <Router>
           <Routes>
+            {/* 🌍 Page d'entrée de la plateforme : catalogue d'abonnements.
+                Plateforme uniquement accessible par paiement → /abonnement est la
+                page racine pour tout visiteur non authentifié. */}
+            <Route path="/abonnement" element={<Abonnement />} />
+            <Route path="/abonnement/inscription" element={<AbonnementInscription />} />
             <Route path="/login" element={<Login onLogin={rechargerAuth} />} />
             <Route path="/register" element={<Register />} />
             <Route path="/activate" element={<Activate />} />
@@ -99,7 +105,10 @@ function App() {
             <Route path="/mentions-legales" element={<MentionsLegales />} />
             <Route path="/cgu" element={<CGU />} />
             <Route path="/politique-confidentialite" element={<Confidentialite />} />
-            <Route path="*" element={<Navigate to="/login" />} />
+            {/* Tout ce qui n'est pas matché → on envoie sur /abonnement (et pas /login)
+                car la plateforme n'est accessible que par paiement préalable.
+                Les admins/Gabriel utilisent /login directement dans la barre d'URL. */}
+            <Route path="*" element={<Navigate to="/abonnement" />} />
           </Routes>
         </Router>
       </ToastProvider>

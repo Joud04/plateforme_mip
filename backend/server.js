@@ -93,6 +93,7 @@ const schemas = {
     login: z.object({
         email: z.string().email("Email invalide").max(120),
         password: z.string().min(1, "Mot de passe requis").max(200),
+        remember_me: z.boolean().optional(),
     }),
     register: z.object({
         username: z.string().min(2, "Nom : 2 caractères minimum").max(80),
@@ -106,6 +107,29 @@ const schemas = {
         // ✅ RGPD — consentement obligatoire (le frontend ne doit jamais l'envoyer sans coché).
         //    Si absent ou false → 400. Stocké en BDD via colonne consent_cgu_datetime.
         consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
+    }),
+    // 🌟 Inscription docteur ATOMIQUE — compte + plan + mandat SEPA en une transaction.
+    //    Réutilise les mêmes règles que `register` (compte) et `submit-mandate` (mandat)
+    //    afin que les validations côté frontend (validators.js) restent alignées.
+    registerWithMandate: z.object({
+        // Compte
+        username: z.string().min(2, "Nom : 2 caractères minimum").max(80),
+        email: z.string().email("Email invalide").max(120),
+        password: motDePasseSchema,
+        civility: z.union([z.string(), z.number()]).optional().nullable(),
+        medical_assoc_number: z.string().min(1, "Numéro d'ordre / RPPS requis").max(50),
+        f_country: z.union([z.string(), z.number()]).optional().nullable(),
+        consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
+        // Plan + mandat
+        plan: z.enum(['solo_s', 'solo_l', 'lab', 'clinic_s', 'clinic_l']),
+        holder_name: z.string().min(2).max(120),
+        iban: z.string().min(15).max(42),
+        bic: z.union([z.string().max(11), z.literal('')]).optional().nullable(),
+        billing_address: z.string().min(5).max(200),
+        billing_city: z.string().min(1).max(80),
+        billing_zip: z.string().min(3).max(20),
+        billing_country: z.string().max(60).optional().nullable(),
+        mandate_accepted: z.literal(true, { message: "Acceptation du mandat SEPA requise." }),
     }),
     forgotPassword: z.object({ email: z.string().email().max(120) }),
     resetPassword: z.object({ token: z.string().min(10).max(2000), newPassword: motDePasseSchema }),
@@ -1993,6 +2017,17 @@ app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (
         }
 
         if (role === 'docteur') {
+            // 🚫 L'inscription docteur DOIT passer par /api/register-with-mandate
+            //    pour garantir qu'aucun compte praticien n'est créé sans paiement
+            //    associé. Voir flow d'onboarding /abonnement → /abonnement/inscription.
+            //    Si la feature flag est désactivée (migration non appliquée), on retombe
+            //    sur l'ancien chemin pour ne pas casser le bootstrap initial.
+            if (featureFlags.doctorSubscription && featureFlags.paymentMandates) {
+                return res.status(400).json({
+                    message: "L'inscription praticien passe par la page Abonnement (paiement requis).",
+                });
+            }
+
             const nomParts = username.split(' ');
             const firstName = nomParts[0];
             const lastName = nomParts.slice(1).join(' ') || 'Inconnu';
@@ -2040,9 +2075,154 @@ app.post('/api/register', limiteurMotDePasse, valider(schemas.register), async (
     }
 });
 
+// 🌟 Inscription docteur ATOMIQUE : crée doctors + users + payment_mandates en
+//    une transaction. C'est l'UNIQUE point d'entrée pour qu'un praticien
+//    s'inscrive — garantit qu'il n'existe aucun compte sans mandat associé.
+//    En cas d'échec à n'importe quel niveau, rollback complet.
+app.post('/api/register-with-mandate', limiteurMotDePasse,
+    valider(schemas.registerWithMandate),
+    async (req, res) => {
+    if (!featureFlags.doctorSubscription || !featureFlags.paymentMandates) {
+        return res.status(503).json({ message: "Inscription temporairement indisponible (migration en cours)." });
+    }
+
+    const data = req.body;
+
+    // 🛡️ Validations métier (alignées avec POST /api/me/subscription/submit-mandate).
+    if (!PLANS_ABONNEMENT[data.plan]) {
+        return res.status(400).json({ message: "Plan invalide." });
+    }
+    const holderClean = String(data.holder_name).trim();
+    if (!/^[a-zA-ZÀ-ÖØ-öø-ÿ\s'\-.]{2,120}$/.test(holderClean)) {
+        return res.status(400).json({ message: "Titulaire invalide — uniquement lettres, espaces, tirets et apostrophes." });
+    }
+    const ibanValide = validerIBAN(data.iban);
+    if (!ibanValide) {
+        return res.status(400).json({ message: "IBAN invalide — vérifie chaque chiffre." });
+    }
+    let bicValide = null;
+    if (data.bic) {
+        const bicClean = String(data.bic).replace(/\s/g, '').toUpperCase();
+        if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bicClean)) {
+            return res.status(400).json({ message: "BIC invalide." });
+        }
+        bicValide = bicClean;
+    }
+    const adresseClean = String(data.billing_address).trim();
+    if (!/^[a-zA-ZÀ-ÖØ-öø-ÿ0-9\s,'\-.°/]{5,200}$/.test(adresseClean)) {
+        return res.status(400).json({ message: "Adresse invalide." });
+    }
+    const villeClean = String(data.billing_city).trim();
+    if (!/^[a-zA-ZÀ-ÖØ-öø-ÿ\s'\-.]{1,80}$/.test(villeClean)) {
+        return res.status(400).json({ message: "Ville invalide." });
+    }
+    const pays = String(data.billing_country || 'France').toLowerCase();
+    const cpClean = String(data.billing_zip).trim();
+    let cpRegex;
+    if (pays.includes('france') || pays === 'fr') cpRegex = /^\d{5}$/;
+    else if (pays.includes('suisse') || pays === 'ch' || pays.includes('belgique') || pays === 'be' || pays.includes('luxembourg') || pays === 'lu') cpRegex = /^\d{4}$/;
+    else cpRegex = /^[A-Z0-9\s\-]{3,10}$/i;
+    if (!cpRegex.test(cpClean)) {
+        return res.status(400).json({ message: `Code postal invalide pour ${data.billing_country || 'France'}.` });
+    }
+
+    // Pré-vérification email pour message d'erreur clair (la transaction le rejouera de toute façon).
+    try {
+        const [existant] = await pool.query('SELECT id FROM users WHERE email = ?', [data.email]);
+        if (existant.length > 0) {
+            return res.status(400).json({ message: "Cet email est déjà utilisé." });
+        }
+    } catch { /* on continue : la transaction tranchera */ }
+
+    const hashedPassword = await bcrypt.hash(data.password, BCRYPT_ROUNDS);
+    const rum = genererRUM();
+    const ipClient = (req.headers['x-forwarded-for']?.split(',')[0] || req.ip || '').slice(0, 45);
+
+    const nomParts = data.username.trim().split(/\s+/);
+    const firstName = nomParts[0];
+    const lastName = nomParts.slice(1).join(' ') || 'Inconnu';
+
+    // 🔒 Transaction atomique : tout ou rien.
+    const conn = await pool.getConnection();
+    try {
+        await conn.beginTransaction();
+
+        // 1. doctors — statut pending, plan choisi pré-renseigné
+        const [doctorRes] = await conn.query(
+            `INSERT INTO doctors (
+                civility, first_name, last_name, email, medical_assoc_number, f_country,
+                subscription_date, datetime_insert, f_user_insert,
+                subscription_plan, subscription_status, subscription_updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, CURDATE(), NOW(), 1, ?, 'pending', NOW())`,
+            [
+                data.civility || 1, firstName, lastName, data.email,
+                data.medical_assoc_number, data.f_country || 1,
+                data.plan,
+            ]
+        );
+        const newDoctorId = doctorRes.insertId;
+
+        // 2. users — lié au docteur, avec consentement RGPD si la colonne existe
+        const sqlUser = featureFlags.userConsentCgu
+            ? 'INSERT INTO users (username, email, password, f_sysdoctor, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())'
+            : 'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)';
+        const [userRes] = await conn.query(sqlUser, [data.username, data.email, hashedPassword, newDoctorId]);
+        const newUserId = userRes.insertId;
+
+        // 3. payment_mandates — données bancaires + signature mandat
+        await conn.query(
+            `INSERT INTO payment_mandates (
+                f_sysdoctor, plan, holder_name, iban, bic,
+                billing_address, billing_city, billing_zip, billing_country,
+                rum, mandate_accepted_at, mandate_accepted_ip
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)`,
+            [
+                newDoctorId, data.plan,
+                holderClean.replace(/\s+/g, ' '), ibanValide, bicValide,
+                adresseClean, villeClean, cpClean,
+                String(data.billing_country || 'France').slice(0, 60),
+                rum, ipClient,
+            ]
+        );
+
+        await conn.commit();
+
+        // ✅ Auto-login : génère le JWT comme /api/login pour que l'utilisateur soit
+        //    immédiatement connecté et puisse accéder à sa page de statut.
+        const token = jwt.sign(
+            { id: newUserId, email: data.email, f_sysdoctor: newDoctorId, f_syspatient: null },
+            SECRET_KEY,
+            { expiresIn: '24h' }
+        );
+        res.cookie('token', token, COOKIE_OPTIONS);
+
+        res.status(201).json({
+            message: "Compte et mandat enregistrés. En attente d'activation par l'administrateur.",
+            token,
+            user: {
+                id: newUserId,
+                username: data.username,
+                email: data.email,
+                f_sysdoctor: newDoctorId,
+                f_syspatient: null,
+            },
+            rum,
+        });
+    } catch (err) {
+        await conn.rollback();
+        if (err.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ message: "Cet email, ce nom d'utilisateur ou ce N° d'ordre est déjà utilisé." });
+        }
+        console.error("Erreur register-with-mandate :", err);
+        res.status(500).json({ message: "Erreur lors de l'inscription. Réessaie." });
+    } finally {
+        conn.release();
+    }
+});
+
 // Route pour la connexion (Login)
 app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (req, res) => {
-    const { email, password } = req.body;
+    const { email, password, remember_me } = req.body;
 
     if (!email || !password) {
         return res.status(400).json({ message: "Veuillez fournir un email et un mot de passe." });
@@ -2067,7 +2247,14 @@ app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (
             return res.status(403).json({ message: "Compte suspendu. Contactez l'administrateur." });
         }
 
-        // 🌟 CORRECTION DU JETON : On ajoute l'identité f_sysdoctor et f_syspatient
+        // 🔐 Session courte (24h) par défaut ; longue (30 jours) si "remember me" coché.
+        //    Cohérence : la durée de vie du JWT et celle du cookie sont alignées pour
+        //    éviter qu'un cookie reste valide alors que le JWT à l'intérieur est expiré.
+        const dureeMs = remember_me === true
+            ? 30 * 24 * 60 * 60 * 1000   // 30 jours
+            : 24 * 60 * 60 * 1000;        // 24h (défaut)
+        const expiresIn = remember_me === true ? '30d' : '24h';
+
         const token = jwt.sign(
             {
                 id: user.id,
@@ -2076,11 +2263,11 @@ app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (
                 f_syspatient: user.f_syspatient
             },
             SECRET_KEY,
-            { expiresIn: '24h' }
+            { expiresIn }
         );
 
         // 🍪 Cookie httpOnly : la session vit dans le cookie, JS ne peut pas la lire (anti-XSS)
-        res.cookie('token', token, COOKIE_OPTIONS);
+        res.cookie('token', token, { ...COOKIE_OPTIONS, maxAge: dureeMs });
 
         res.status(200).json({
             message: "Connexion réussie",

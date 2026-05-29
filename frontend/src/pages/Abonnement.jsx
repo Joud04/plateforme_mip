@@ -14,6 +14,12 @@ export default function Abonnement({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
 
+  // 🔑 Détection auth : la page est servie aussi bien depuis la zone publique (visiteur
+  //    non connecté venant du site marketing) que depuis la zone privée (docteur déjà
+  //    inscrit). Le rendu et les fetch s'adaptent.
+  const userStr = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
+  const utilisateurConnecte = !!userStr;
+
   const [plans, setPlans] = useState({});
   const [sub, setSub] = useState(null);
   const [mandat, setMandat] = useState(null);
@@ -22,14 +28,16 @@ export default function Abonnement({ onOpenCmdK }) {
   useEffect(() => {
     const charger = async () => {
       try {
-        const [resPlans, resSub, resMandat] = await Promise.all([
-          fetch(`${API_URL}/api/subscription/plans`, { credentials: 'include' }),
-          fetch(`${API_URL}/api/me/subscription`, { credentials: 'include' }),
-          fetch(`${API_URL}/api/me/subscription/mandate`, { credentials: 'include' }),
-        ]);
-        if (resPlans.ok) setPlans(await resPlans.json());
-        if (resSub.ok) setSub(await resSub.json());
-        if (resMandat.ok) setMandat(await resMandat.json());
+        // Les plans sont toujours publics. Les routes /me/* ne sont appelées que si auth.
+        const reqs = [fetch(`${API_URL}/api/subscription/plans`, { credentials: 'include' })];
+        if (utilisateurConnecte) {
+          reqs.push(fetch(`${API_URL}/api/me/subscription`, { credentials: 'include' }));
+          reqs.push(fetch(`${API_URL}/api/me/subscription/mandate`, { credentials: 'include' }));
+        }
+        const [resPlans, resSub, resMandat] = await Promise.all(reqs);
+        if (resPlans?.ok) setPlans(await resPlans.json());
+        if (resSub?.ok) setSub(await resSub.json());
+        if (resMandat?.ok) setMandat(await resMandat.json());
       } catch {
         push('Impossible de charger les abonnements.', { tone: 'danger' });
       } finally {
@@ -37,11 +45,19 @@ export default function Abonnement({ onOpenCmdK }) {
       }
     };
     charger();
-  }, [push]);
+  }, [push, utilisateurConnecte]);
 
-  // Clic "Acheter" → redirige vers la page de paiement avec le plan en query.
+  // Clic "Acheter" :
+  //   - Non connecté → wizard atomique /abonnement/inscription qui crée compte + mandat
+  //     en une seule transaction. C'est le SEUL chemin d'inscription docteur.
+  //   - Déjà connecté (docteur existant sans mandat) → page paiement classique qui
+  //     ajoute juste le mandat à son compte existant.
   const allerVersPaiement = (planKey) => {
-    navigate(`/abonnement/paiement?plan=${encodeURIComponent(planKey)}`);
+    if (utilisateurConnecte) {
+      navigate(`/abonnement/paiement?plan=${encodeURIComponent(planKey)}`);
+    } else {
+      navigate(`/abonnement/inscription?plan=${encodeURIComponent(planKey)}`);
+    }
   };
 
   const deconnexion = async () => {
@@ -70,16 +86,23 @@ export default function Abonnement({ onOpenCmdK }) {
 
   return (
     <div>
-      <Header onOpenCmdK={onOpenCmdK} />
+      {/* Header avatar/menu uniquement pour les utilisateurs connectés — la version
+          publique a un PageHeader simple avec les boutons Connexion / Créer un compte. */}
+      {utilisateurConnecte && <Header onOpenCmdK={onOpenCmdK} />}
       <PageHeader
         title="Abonnement"
-        subtitle="Choisis ton plan, l'administrateur active ton compte après réception du paiement."
+        subtitle={utilisateurConnecte
+          ? "Choisis ton plan, l'administrateur active ton compte après réception du paiement."
+          : "Découvre les tarifs de la plateforme MIP et crée ton compte praticien."}
         breadcrumbs={['Abonnement']}
-        actions={
+        // 🔐 Aucun bouton de connexion visible pour les visiteurs : la plateforme
+        //    est strictement réservée aux comptes ayant signé un mandat. Les admins
+        //    et le compte de démo (Gabriel) utilisent /login directement via l'URL.
+        actions={utilisateurConnecte ? (
           <Button variant="ghost" leading={<Icon name="x" size={13} />} onClick={deconnexion}>
             Se déconnecter
           </Button>
-        }
+        ) : null}
       />
 
       <div className="page-fade" style={{ padding: 32, maxWidth: 1100, margin: '0 auto' }}>
@@ -116,9 +139,23 @@ export default function Abonnement({ onOpenCmdK }) {
               </div>
             )}
             {sub.status === 'pending' && mandat?.status === 'pending' && (
-              <div style={{ marginTop: 14, padding: 12, background: 'var(--accent-bg)', borderRadius: 8, fontSize: 12.5, color: 'var(--accent)' }}>
-                ✓ Mandat SEPA reçu le {formatDate(mandat.datetime_insert)} (réf. <span className="mono">{mandat.rum}</span>). En attente du premier prélèvement et de l'activation par l'administrateur.
-              </div>
+              <>
+                <div style={{ marginTop: 14, padding: 12, background: 'var(--accent-bg)', borderRadius: 8, fontSize: 12.5, color: 'var(--accent)' }}>
+                  ✓ Mandat SEPA reçu le {formatDate(mandat.datetime_insert)} (réf. <span className="mono">{mandat.rum}</span>). En attente du premier prélèvement et de l'activation par l'administrateur.
+                </div>
+                {/* 🔖 Rappel URL de connexion : il n'y a aucun bouton "Se connecter"
+                    visible sur la plateforme publique. Le docteur doit conserver l'URL
+                    /login pour revenir quand son abonnement sera activé. */}
+                <div style={{ marginTop: 12, padding: 12, background: 'var(--surface-2)', borderRadius: 8, fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.5 }}>
+                  <div style={{ fontWeight: 500, color: 'var(--ink-1)', marginBottom: 4 }}>
+                    📌 Note ton URL de connexion
+                  </div>
+                  <div>
+                    Pour revenir sur la plateforme une fois ton compte activé :
+                    {' '}<span className="mono" style={{ background: 'var(--surface)', padding: '2px 8px', borderRadius: 4, color: 'var(--accent)', fontWeight: 500 }}>{typeof window !== 'undefined' ? `${window.location.origin}/login` : '/login'}</span>
+                  </div>
+                </div>
+              </>
             )}
             {(sub.status === 'expired' || sub.status === 'cancelled') && (
               <div style={{ marginTop: 14, padding: 12, background: 'var(--danger-bg)', borderRadius: 8, fontSize: 12.5, color: 'var(--danger)' }}>

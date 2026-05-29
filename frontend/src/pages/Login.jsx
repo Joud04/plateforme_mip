@@ -1,14 +1,24 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { Button, Input } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 export default function Login({ onLogin }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [formData, setFormData] = useState({ email: '', password: '' });
+  // 🔐 Se souvenir de moi : étend la durée du cookie/JWT de 24h à 30j côté backend.
+  const [rememberMe, setRememberMe] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // 🔗 Cible de redirection post-login : ?next=/abonnement/paiement?... — utilisé
+  //    quand l'utilisateur arrive depuis la page publique /abonnement et qu'il a
+  //    déjà un compte. Sécurité : on n'accepte que des paths internes (commençant
+  //    par '/'), pour éviter un open-redirect vers un domaine externe.
+  const nextRaw = searchParams.get('next');
+  const nextSafe = nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : null;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -21,14 +31,21 @@ export default function Login({ onLogin }) {
     try {
       const reponse = await fetch(`${API_URL}/api/login`, { credentials: 'include', method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData), });
+        body: JSON.stringify({ ...formData, remember_me: rememberMe }), });
       const data = await reponse.json();
 
       if (reponse.ok) {
         localStorage.setItem('token', data.token);
         localStorage.setItem('user', JSON.stringify(data.user));
         onLogin && onLogin();
-        navigate('/');
+        // 🎯 Redirige vers `next` si fourni (ex: /abonnement/paiement?plan=solo_s),
+        //    sinon vers la racine. window.location.assign force un reload qui re-trigger
+        //    le chargement de la subscription dans App.jsx (état frais).
+        if (nextSafe) {
+          window.location.assign(nextSafe);
+        } else {
+          navigate('/');
+        }
       } else {
         setErrorMsg(data.message || 'Email ou mot de passe incorrect.');
       }
@@ -85,8 +102,22 @@ export default function Login({ onLogin }) {
                   <Icon name={showPwd ? 'eye-off' : 'eye'} size={15} />
                 </button>
               }
-              style={{ height: 42, marginBottom: 24 }}
+              style={{ height: 42, marginBottom: 14 }}
             />
+
+            <label style={{
+              display: 'flex', alignItems: 'center', gap: 8,
+              marginBottom: 22, fontSize: 12.5, color: 'var(--ink-2)',
+              cursor: 'pointer', userSelect: 'none',
+            }}>
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                style={{ width: 16, height: 16, accentColor: 'var(--accent)', cursor: 'pointer' }}
+              />
+              <span>Se souvenir de moi <span style={{ color: 'var(--ink-4)', fontWeight: 400, fontSize: 11.5 }}>· session prolongée à 30 jours</span></span>
+            </label>
 
             {errorMsg && (
               <div style={{

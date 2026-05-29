@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 const LegalLayout = ({ title, lastUpdate, children }) => (
     <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink-1)', padding: '40px 20px' }}>
         <div style={{ maxWidth: 800, margin: '0 auto' }}>
-            <Link to="/login" style={{ color: 'var(--accent)', fontSize: 14, textDecoration: 'none' }}>← Retour à l'accueil</Link>
+            <Link to="/abonnement" style={{ color: 'var(--accent)', fontSize: 14, textDecoration: 'none' }}>← Retour à l'accueil</Link>
             <h1 style={{ fontSize: 28, fontWeight: 600, marginTop: 24, marginBottom: 8 }}>{title}</h1>
             <p style={{ color: 'var(--ink-3)', fontSize: 13, marginBottom: 32 }}>Dernière mise à jour : {lastUpdate}</p>
             <div style={{ lineHeight: 1.7, fontSize: 14, color: 'var(--ink-2)' }}>
