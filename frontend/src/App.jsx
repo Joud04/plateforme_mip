@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
-import { fetchCurrentUser } from './lib/api';
+import { fetchCurrentUser, fetchSubscription } from './lib/api';
 import Sidebar from './components/Sidebar';
 import CmdK from './components/CmdK';
 import { ToastProvider } from './components/primitives';
@@ -23,6 +23,9 @@ import ResetPassword from './pages/ResetPassword';
 import Register from './pages/Register';
 import Activate from './pages/Activate';
 import AdminPanel from './pages/AdminPanel';
+import AdminAbonnements from './pages/AdminAbonnements';
+import Abonnement from './pages/Abonnement';
+import AbonnementPaiement from './pages/AbonnementPaiement';
 import Feedback from './pages/Feedback';
 import Articles from './pages/Articles';
 import ArticleDetail from './pages/ArticleDetail';
@@ -34,21 +37,31 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(!!localStorage.getItem('user'));
   const [authChecked, setAuthChecked] = useState(false);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  // 💳 Statut d'abonnement : null = pas chargé, sinon objet {enabled, actif, status, plan, ...}
+  const [subscription, setSubscription] = useState(null);
 
-  // 🍪 Vérifie que la session cookie est encore valide auprès du backend.
-  //    Si elle ne l'est plus, on nettoie le localStorage et on bascule sur la page de login.
+  // 🍪 Vérifie la session + charge l'abonnement. Appelé au mount ET après login
+  //    (via le handler onLogin de la page Login) pour que la subscription soit à
+  //    jour avant le premier rendu post-authentification.
+  const rechargerAuth = async () => {
+    const u = await fetchCurrentUser();
+    if (u) {
+      setIsAuthenticated(true);
+      localStorage.setItem('user', JSON.stringify(u));
+      const sub = await fetchSubscription();
+      setSubscription(sub);
+    } else {
+      setIsAuthenticated(false);
+      setSubscription(null);
+      localStorage.removeItem('user');
+      localStorage.removeItem('token');
+    }
+    setAuthChecked(true);
+  };
+
   useEffect(() => {
-    fetchCurrentUser().then((u) => {
-      if (u) {
-        setIsAuthenticated(true);
-        localStorage.setItem('user', JSON.stringify(u));
-      } else {
-        setIsAuthenticated(false);
-        localStorage.removeItem('user');
-        localStorage.removeItem('token');
-      }
-      setAuthChecked(true);
-    });
+    rechargerAuth();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Applique le thème (light/dark) au document — par défaut clair
@@ -78,7 +91,7 @@ function App() {
       <ToastProvider>
         <Router>
           <Routes>
-            <Route path="/login" element={<Login onLogin={() => setIsAuthenticated(true)} />} />
+            <Route path="/login" element={<Login onLogin={rechargerAuth} />} />
             <Route path="/register" element={<Register />} />
             <Route path="/activate" element={<Activate />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -120,38 +133,67 @@ function App() {
     );
   }
 
+  // 💳 Blocage abonnement docteur :
+  //    - Admin (pas de f_sysdoctor) → toujours OK
+  //    - Subscription pas encore chargée → on attend (évite un flash redirect)
+  //    - feature flag désactivé OU actif/exempt → OK
+  //    - sinon → on force la page /abonnement (sauf si déjà dessus ou pages neutres)
+  const estDocteur = !!currentUser?.f_sysdoctor;
+  const abonnementBloquant = estDocteur
+    && subscription
+    && subscription.enabled
+    && !subscription.actif;
+
   // Docteur / Admin
   return (
     <ToastProvider>
       <Router>
         <div style={{ display: 'flex', minHeight: '100vh', width: '100%', background: 'var(--bg)' }}>
-          <Sidebar />
+          {!abonnementBloquant && <Sidebar />}
           <main style={{ flex: 1, minWidth: 0, background: 'var(--bg)', overflowY: 'auto' }}>
-            <Routes>
-              <Route path="/" element={<Dashboard onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/patients" element={<Patients onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/ajouter-patient" element={<AddPatient onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/patients/liste" element={<PatientList onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/biomateriaux" element={<Biomateriaux onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/scanner-implant" element={<ScannerImplant onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/tracabilite" element={<Tracabilite onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/ajouter-documents" element={<AjouterDocuments onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/profil" element={<Profile onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/parametres" element={<Settings onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/patients/:id" element={<PatientDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/admin" element={<AdminPanel onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/feedback" element={<Feedback onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/articles" element={<Articles onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/articles/:id" element={<ArticleDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
-              <Route path="/mentions-legales" element={<MentionsLegales />} />
-              <Route path="/cgu" element={<CGU />} />
-              <Route path="/politique-confidentialite" element={<Confidentialite />} />
-              <Route path="/login" element={<Navigate to="/" />} />
-              <Route path="/register" element={<Navigate to="/" />} />
-              <Route path="*" element={<Navigate to="/" />} />
-            </Routes>
+            {abonnementBloquant ? (
+              // 🚫 Bloqué tant que l'abonnement n'est pas actif : seules les pages neutres
+              //    et la page d'abonnement sont accessibles.
+              <Routes>
+                <Route path="/abonnement" element={<Abonnement onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/abonnement/paiement" element={<AbonnementPaiement onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/profil" element={<Profile onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/parametres" element={<Settings onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/mentions-legales" element={<MentionsLegales />} />
+                <Route path="/cgu" element={<CGU />} />
+                <Route path="/politique-confidentialite" element={<Confidentialite />} />
+                <Route path="*" element={<Navigate to="/abonnement" />} />
+              </Routes>
+            ) : (
+              <Routes>
+                <Route path="/" element={<Dashboard onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/patients" element={<Patients onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/ajouter-patient" element={<AddPatient onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/patients/liste" element={<PatientList onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/biomateriaux" element={<Biomateriaux onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/scanner-implant" element={<ScannerImplant onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/tracabilite" element={<Tracabilite onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/ajouter-documents" element={<AjouterDocuments onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/profil" element={<Profile onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/parametres" element={<Settings onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/patients/:id" element={<PatientDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/admin" element={<AdminPanel onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/admin/abonnements" element={<AdminAbonnements onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/abonnement" element={<Abonnement onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/abonnement/paiement" element={<AbonnementPaiement onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/feedback" element={<Feedback onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/articles" element={<Articles onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/articles/:id" element={<ArticleDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/mentions-legales" element={<MentionsLegales />} />
+                <Route path="/cgu" element={<CGU />} />
+                <Route path="/politique-confidentialite" element={<Confidentialite />} />
+                <Route path="/login" element={<Navigate to="/" />} />
+                <Route path="/register" element={<Navigate to="/" />} />
+                <Route path="*" element={<Navigate to="/" />} />
+              </Routes>
+            )}
           </main>
-          <CmdK open={cmdkOpen} onClose={() => setCmdkOpen(false)} />
+          {!abonnementBloquant && <CmdK open={cmdkOpen} onClose={() => setCmdkOpen(false)} />}
         </div>
       </Router>
     </ToastProvider>

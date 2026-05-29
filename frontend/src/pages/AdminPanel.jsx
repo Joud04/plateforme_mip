@@ -204,6 +204,11 @@ export default function AdminPanel({ onOpenCmdK }) {
         title="Super-Administration"
         subtitle="Gérer les utilisateurs et le catalogue mondial d'implants"
         breadcrumbs={['Système', 'Administration']}
+        actions={
+          <Button leading={<Icon name="shield-check" size={13} />} onClick={() => window.location.assign('/admin/abonnements')}>
+            Gérer les abonnements
+          </Button>
+        }
       />
 
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>

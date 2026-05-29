@@ -34,3 +34,14 @@ export async function apiLogout() {
         /* logout best-effort, on continue le clean côté client de toute façon */
     }
 }
+
+// 💳 Statut d'abonnement du docteur connecté.
+//    Retourne { enabled, actif, plan, status, expires_at } ou null si non joignable.
+export async function fetchSubscription() {
+    try {
+        const res = await fetch(`${API_URL}/api/me/subscription`, { credentials: 'include' });
+        return res.ok ? await res.json() : null;
+    } catch {
+        return null;
+    }
+}

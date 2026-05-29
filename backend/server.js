@@ -234,6 +234,8 @@ const featureFlags = {
     auditLogSource: false,      // colonne audit_log.source — distinguer mip_ui / weclever / ...
     implantNullableLot: false,  // patient_allx_implant.batch_number rendu NULLABLE pour pré-actes WeClever
     userConsentCgu: false,      // users.consent_cgu_datetime — RGPD (user_consent_cgu.sql)
+    doctorSubscription: false,  // doctors.subscription_* (2026-05-29_doctor_subscription.sql)
+    paymentMandates: false,     // table payment_mandates (2026-05-29_payment_mandates.sql)
 };
 
 async function detecterColonne(table, colonne) {
@@ -264,6 +266,8 @@ async function detecterTable(table) {
     featureFlags.patientConsent        = await detecterColonne('patients', 'consent_share_with_partners');
     featureFlags.auditLogSource        = await detecterColonne('audit_log', 'source');
     featureFlags.userConsentCgu        = await detecterColonne('users', 'consent_cgu_datetime');
+    featureFlags.doctorSubscription    = await detecterColonne('doctors', 'subscription_status');
+    featureFlags.paymentMandates       = await detecterTable('payment_mandates');
     {
         // Détecte si batch_number est NULLABLE (oui si la migration external_integrations est appliquée)
         try {
@@ -403,6 +407,51 @@ const isAdmin = (req, res, next) => {
     }
 };
 
+// ==========================================
+// 💳 VIGILE D'ABONNEMENT (RÉSERVÉ AUX DOCTEURS NON-ABONNÉS)
+// ==========================================
+//   Vérifie que le docteur connecté a un abonnement valide avant de lui laisser
+//   accéder aux endpoints data métier (création patient, ajout stock, etc.).
+//   Skip systématique pour : admin (pas de f_sysdoctor), patient (f_syspatient),
+//   feature flag désactivé (migration non encore appliquée).
+//   Statuts acceptés : 'exempt', 'active' (si non expiré).
+//   Statuts refusés : 'pending', 'expired', 'cancelled' → 402 Payment Required.
+const requireActiveSubscription = async (req, res, next) => {
+    if (!featureFlags.doctorSubscription) return next();
+    const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (!sysdoctor || syspatient) return next(); // admin ou patient
+
+    try {
+        const [rows] = await pool.query(
+            'SELECT subscription_status, subscription_expires_at FROM doctors WHERE id = ? LIMIT 1',
+            [sysdoctor]
+        );
+        if (rows.length === 0) {
+            return res.status(403).json({ message: "Profil docteur introuvable." });
+        }
+        const { subscription_status: statut, subscription_expires_at: expire } = rows[0];
+
+        if (statut === 'exempt') return next();
+        if (statut === 'active' && (!expire || new Date(expire) > new Date())) return next();
+
+        // 🚫 Bloqué : retour 402 avec détails pour que le frontend redirige vers /abonnement.
+        const messages = {
+            pending:   "Abonnement en attente d'activation par l'administrateur.",
+            active:    "Votre abonnement a expiré, merci de le renouveler.",
+            expired:   "Votre abonnement a expiré, merci de le renouveler.",
+            cancelled: "Votre abonnement a été annulé.",
+        };
+        return res.status(402).json({
+            message: messages[statut] || "Abonnement requis pour accéder à cette fonctionnalité.",
+            subscription_required: true,
+            current_status: statut,
+        });
+    } catch (err) {
+        console.error("Erreur vérification abonnement :", err);
+        return res.status(500).json({ message: "Erreur serveur (vérification abonnement)." });
+    }
+};
+
 // --- ROUTES ADMINISTRATEUR ---
 
 // 1. Voir tous les utilisateurs inscrits
@@ -486,12 +535,407 @@ app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, audit('admin_d
     }
 });
 
+// ==========================================
+// 💳 ABONNEMENTS DOCTEUR
+// ==========================================
+
+// 🌟 Catalogue des plans (référence partagée frontend/backend).
+//    Modifier ici si les tarifs changent — la page /abonnement et l'admin lisent ce tableau.
+const PLANS_ABONNEMENT = {
+    solo_s:   { label: 'Praticien Solo (≤ 249 patients)', prix_eur: 65,  cible: 'Praticien' },
+    solo_l:   { label: 'Praticien Solo (250+ patients)',  prix_eur: 90,  cible: 'Praticien' },
+    lab:      { label: 'Laboratoire de prothèse',          prix_eur: 65,  cible: 'Laboratoire' },
+    clinic_s: { label: 'Centre dentaire (≤ 15 praticiens)', prix_eur: 130, cible: 'Centre dentaire' },
+    clinic_l: { label: 'Centre dentaire (16+ praticiens)', prix_eur: 200, cible: 'Centre dentaire' },
+};
+const DUREE_ABONNEMENT_MOIS = 1; // chaque activation/renouvellement donne 1 mois d'accès
+
+// Catalogue public des plans (utilisé par la page /abonnement avant authentification).
+app.get('/api/subscription/plans', (req, res) => {
+    res.json(PLANS_ABONNEMENT);
+});
+
+// 🔐 Validation IBAN selon norme ISO 13616 (mod 97 = 1 après réarrangement).
+function validerIBAN(brut) {
+    const clean = String(brut || '').replace(/\s/g, '').toUpperCase();
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(clean)) return null;
+    if (clean.length < 15 || clean.length > 34) return null;
+    // Déplace les 4 premiers caractères à la fin, convertit lettres → chiffres (A=10).
+    const rearranged = clean.slice(4) + clean.slice(0, 4);
+    const digits = rearranged.split('').map(c => {
+        if (/\d/.test(c)) return c;
+        return (c.charCodeAt(0) - 55).toString(); // A=10, B=11, ..., Z=35
+    }).join('');
+    // mod 97 itératif pour éviter overflow sur grand nombre.
+    let reste = 0;
+    for (const d of digits) reste = (reste * 10 + parseInt(d, 10)) % 97;
+    return reste === 1 ? clean : null;
+}
+
+// 🎫 Génère une Référence Unique de Mandat (RUM) — format MIP-YYYYMMDD-XXXXXXXX.
+function genererRUM() {
+    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const random = Array.from({ length: 8 }, () =>
+        'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]
+    ).join('');
+    return `MIP-${date}-${random}`;
+}
+
+// Statut d'abonnement du docteur connecté (lecture seule, le docteur voit son propre statut).
+//    Endpoint NON protégé par requireActiveSubscription — un docteur en pending doit
+//    pouvoir consulter son statut pour savoir qu'il doit payer.
+app.get('/api/me/subscription', authenticateToken, async (req, res) => {
+    if (!featureFlags.doctorSubscription) {
+        return res.json({ enabled: false });
+    }
+    if (req.user.f_syspatient) {
+        return res.status(403).json({ message: "Accès refusé." });
+    }
+    if (!req.user.f_sysdoctor) {
+        // Admin : pas concerné par l'abonnement docteur
+        return res.json({ enabled: true, exempt_role: 'admin' });
+    }
+    try {
+        const [rows] = await pool.query(
+            `SELECT subscription_plan, subscription_status, subscription_started_at, subscription_expires_at
+             FROM doctors WHERE id = ? LIMIT 1`,
+            [req.user.f_sysdoctor]
+        );
+        if (rows.length === 0) return res.status(404).json({ message: "Profil docteur introuvable." });
+        const sub = rows[0];
+        const expire = sub.subscription_expires_at ? new Date(sub.subscription_expires_at) : null;
+        const actif = sub.subscription_status === 'exempt'
+            || (sub.subscription_status === 'active' && (!expire || expire > new Date()));
+        res.json({
+            enabled: true,
+            plan: sub.subscription_plan,
+            plan_label: sub.subscription_plan ? PLANS_ABONNEMENT[sub.subscription_plan]?.label : null,
+            status: sub.subscription_status,
+            started_at: sub.subscription_started_at,
+            expires_at: sub.subscription_expires_at,
+            actif,
+        });
+    } catch (err) {
+        console.error("Erreur /me/subscription :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// 💳 Soumission du mandat SEPA par le docteur (après clic "Acheter" sur /abonnement).
+//    Enregistre l'IBAN, l'adresse de facturation, le consentement au mandat — puis
+//    marque le docteur avec son plan choisi pour que l'admin puisse activer.
+app.post('/api/me/subscription/submit-mandate', authenticateToken,
+    audit('subscription_mandate', 'doctor', req => req.user.f_sysdoctor),
+    async (req, res) => {
+    if (!featureFlags.doctorSubscription || !featureFlags.paymentMandates) {
+        return res.status(503).json({ message: "Fonctionnalité indisponible (migration non appliquée)." });
+    }
+    if (!req.user.f_sysdoctor) return res.status(403).json({ message: "Réservé aux praticiens." });
+
+    const {
+        plan, holder_name, iban, bic,
+        billing_address, billing_city, billing_zip, billing_country,
+        mandate_accepted,
+    } = req.body || {};
+
+    // 🛡️ Validations strictes — données financières, on ne fait pas confiance au client.
+    //    Règles équivalentes à frontend/src/lib/validators.js — garder les deux alignés.
+    if (!plan || !PLANS_ABONNEMENT[plan]) {
+        return res.status(400).json({ message: "Plan invalide." });
+    }
+    const holderClean = String(holder_name || '').trim();
+    if (holderClean.length < 2 || holderClean.length > 120
+        || !/^[a-zA-ZÀ-ÖØ-öø-ÿ\s'\-.]+$/.test(holderClean)) {
+        return res.status(400).json({ message: "Titulaire invalide — uniquement lettres, espaces, tirets et apostrophes (2 à 120 caractères)." });
+    }
+    const ibanValide = validerIBAN(iban);
+    if (!ibanValide) {
+        return res.status(400).json({ message: "IBAN invalide — vérifie chaque chiffre et la longueur." });
+    }
+    let bicValide = null;
+    if (bic) {
+        const bicClean = String(bic).replace(/\s/g, '').toUpperCase();
+        if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bicClean)) {
+            return res.status(400).json({ message: "BIC invalide — 8 ou 11 caractères, format ISO 9362." });
+        }
+        bicValide = bicClean;
+    }
+    const adresseClean = String(billing_address || '').trim();
+    if (adresseClean.length < 5 || adresseClean.length > 200
+        || !/^[a-zA-ZÀ-ÖØ-öø-ÿ0-9\s,'\-.°/]+$/.test(adresseClean)) {
+        return res.status(400).json({ message: "Adresse invalide (5 à 200 caractères, caractères autorisés uniquement)." });
+    }
+    const villeClean = String(billing_city || '').trim();
+    if (villeClean.length < 1 || villeClean.length > 80
+        || !/^[a-zA-ZÀ-ÖØ-öø-ÿ\s'\-.]+$/.test(villeClean)) {
+        return res.status(400).json({ message: "Ville invalide — lettres, espaces, tirets uniquement." });
+    }
+    const pays = String(billing_country || 'France').toLowerCase();
+    const cpClean = String(billing_zip || '').trim();
+    let cpRegex;
+    if (pays.includes('france') || pays === 'fr') cpRegex = /^\d{5}$/;
+    else if (pays.includes('suisse') || pays === 'ch' || pays.includes('belgique') || pays === 'be' || pays.includes('luxembourg') || pays === 'lu') cpRegex = /^\d{4}$/;
+    else cpRegex = /^[A-Z0-9\s\-]{3,10}$/i;
+    if (!cpRegex.test(cpClean)) {
+        return res.status(400).json({ message: `Code postal invalide pour ${billing_country || 'France'}.` });
+    }
+    if (mandate_accepted !== true) {
+        return res.status(400).json({ message: "Tu dois accepter le mandat SEPA pour continuer." });
+    }
+
+    try {
+        // 🛡️ Sécurité : un seul mandat 'pending' par docteur — si déjà en attente, on l'écrase.
+        await pool.query(
+            `UPDATE payment_mandates SET status = 'rejected', rejection_reason = 'Remplacé par un nouveau mandat'
+             WHERE f_sysdoctor = ? AND status = 'pending'`,
+            [req.user.f_sysdoctor]
+        );
+
+        const rum = genererRUM();
+        const ipClient = (req.headers['x-forwarded-for']?.split(',')[0] || req.ip || '').slice(0, 45);
+
+        const [result] = await pool.query(
+            `INSERT INTO payment_mandates
+                (f_sysdoctor, plan, holder_name, iban, bic,
+                 billing_address, billing_city, billing_zip, billing_country,
+                 rum, mandate_accepted_at, mandate_accepted_ip)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)`,
+            [
+                req.user.f_sysdoctor, plan,
+                holderClean.replace(/\s+/g, ' '),     // normalise espaces multiples
+                ibanValide, bicValide,
+                adresseClean, villeClean, cpClean,
+                String(billing_country || 'France').slice(0, 60),
+                rum, ipClient,
+            ]
+        );
+
+        // Met à jour le plan demandé sur le docteur (vue admin).
+        await pool.query(
+            `UPDATE doctors SET subscription_plan = ?, subscription_updated_at = NOW(), subscription_updated_by = ?
+             WHERE id = ?`,
+            [plan, req.user.id, req.user.f_sysdoctor]
+        );
+
+        res.status(201).json({
+            message: "Mandat enregistré. L'administrateur l'examinera et activera ton compte sous 24h ouvrées.",
+            mandate_id: result.insertId,
+            rum,
+        });
+    } catch (err) {
+        console.error("Erreur submit-mandate :", err);
+        res.status(500).json({ message: "Erreur lors de l'enregistrement du mandat." });
+    }
+});
+
+// 📄 Détail du mandat le plus récent du docteur connecté (pour afficher "en attente" / "traité").
+app.get('/api/me/subscription/mandate', authenticateToken, async (req, res) => {
+    if (!featureFlags.paymentMandates) return res.json(null);
+    if (!req.user.f_sysdoctor) return res.json(null);
+    try {
+        const [rows] = await pool.query(
+            `SELECT id, plan, holder_name, status, rum, mandate_accepted_at, datetime_insert,
+                    CONCAT('****', SUBSTRING(iban, -4)) AS iban_last4
+             FROM payment_mandates
+             WHERE f_sysdoctor = ?
+             ORDER BY datetime_insert DESC
+             LIMIT 1`,
+            [req.user.f_sysdoctor]
+        );
+        res.json(rows[0] || null);
+    } catch (err) {
+        console.error("Erreur /me/subscription/mandate :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// Liste des abonnements (admin) — voir d'un coup d'œil qui est où.
+//    Inclut le statut du mandat SEPA le plus récent quand la table est dispo.
+app.get('/api/admin/subscriptions', authenticateToken, isAdmin, async (req, res) => {
+    if (!featureFlags.doctorSubscription) return res.status(503).json({ message: "Migration souscription non appliquée." });
+    try {
+        const colonnesMandat = featureFlags.paymentMandates
+            ? `, m.id AS mandate_id, m.status AS mandate_status, m.datetime_insert AS mandate_received_at`
+            : '';
+        const joinMandat = featureFlags.paymentMandates
+            ? `LEFT JOIN (
+                  SELECT pm.* FROM payment_mandates pm
+                  INNER JOIN (
+                      SELECT f_sysdoctor, MAX(datetime_insert) AS max_dt
+                      FROM payment_mandates GROUP BY f_sysdoctor
+                  ) latest ON latest.f_sysdoctor = pm.f_sysdoctor AND latest.max_dt = pm.datetime_insert
+              ) m ON m.f_sysdoctor = d.id`
+            : '';
+
+        const [rows] = await pool.query(`
+            SELECT d.id AS doctor_id, d.first_name, d.last_name, d.email,
+                   u.id AS user_id, u.username,
+                   d.subscription_plan, d.subscription_status,
+                   d.subscription_started_at, d.subscription_expires_at,
+                   d.subscription_updated_at, d.subscription_updated_by
+                   ${colonnesMandat}
+            FROM doctors d
+            LEFT JOIN users u ON u.f_sysdoctor = d.id
+            ${joinMandat}
+            ORDER BY
+                FIELD(d.subscription_status, 'pending','expired','cancelled','active','exempt'),
+                d.subscription_expires_at ASC,
+                d.id DESC
+        `);
+        res.json(rows);
+    } catch (err) {
+        console.error("Erreur admin/subscriptions :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// 📋 Détail d'un mandat SEPA (admin uniquement — l'IBAN complet est exposé ici).
+app.get('/api/admin/mandates/:id', authenticateToken, isAdmin,
+    audit('view_mandate', 'mandate', req => req.params.id),
+    async (req, res) => {
+    if (!featureFlags.paymentMandates) return res.status(503).json({ message: "Migration mandats non appliquée." });
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) return res.status(400).json({ message: "id invalide." });
+    try {
+        const [rows] = await pool.query(
+            `SELECT m.*, d.first_name, d.last_name, d.email AS doctor_email
+             FROM payment_mandates m
+             JOIN doctors d ON d.id = m.f_sysdoctor
+             WHERE m.id = ?`,
+            [id]
+        );
+        if (rows.length === 0) return res.status(404).json({ message: "Mandat introuvable." });
+        res.json(rows[0]);
+    } catch (err) {
+        console.error("Erreur GET mandate :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// Action admin : activer / renouveler un abonnement docteur.
+//    Body : { plan?: string, duration_months?: number } — plan optionnel si déjà en BDD.
+app.post('/api/admin/subscriptions/:doctorId/activate', authenticateToken, isAdmin,
+    audit('subscription_activate', 'doctor', req => req.params.doctorId),
+    async (req, res) => {
+    if (!featureFlags.doctorSubscription) return res.status(503).json({ message: "Migration souscription non appliquée." });
+    const doctorId = parseInt(req.params.doctorId, 10);
+    if (!Number.isInteger(doctorId)) return res.status(400).json({ message: "doctorId invalide." });
+
+    const { plan, duration_months } = req.body || {};
+    if (plan && !PLANS_ABONNEMENT[plan]) {
+        return res.status(400).json({ message: "Plan invalide." });
+    }
+    const duree = Number.isInteger(duration_months) && duration_months > 0 && duration_months <= 36
+        ? duration_months
+        : DUREE_ABONNEMENT_MOIS;
+
+    try {
+        // 🔄 Si déjà actif et non expiré, on prolonge depuis l'échéance actuelle.
+        //    Sinon, on repart de NOW().
+        const [actuels] = await pool.query(
+            `SELECT subscription_status, subscription_expires_at FROM doctors WHERE id = ? LIMIT 1`,
+            [doctorId]
+        );
+        if (actuels.length === 0) return res.status(404).json({ message: "Docteur introuvable." });
+
+        const maintenant = new Date();
+        const expireActuel = actuels[0].subscription_expires_at ? new Date(actuels[0].subscription_expires_at) : null;
+        const baseDepart = (actuels[0].subscription_status === 'active' && expireActuel && expireActuel > maintenant)
+            ? expireActuel
+            : maintenant;
+        const nouvelleExpiration = new Date(baseDepart);
+        nouvelleExpiration.setMonth(nouvelleExpiration.getMonth() + duree);
+
+        const champsPlan = plan ? ', subscription_plan = ?' : '';
+        const paramsPlan = plan ? [plan] : [];
+
+        await pool.query(
+            `UPDATE doctors
+             SET subscription_status = 'active',
+                 subscription_started_at = IFNULL(subscription_started_at, NOW()),
+                 subscription_expires_at = ?,
+                 subscription_updated_at = NOW(),
+                 subscription_updated_by = ?
+                 ${champsPlan}
+             WHERE id = ?`,
+            [nouvelleExpiration, req.user.id, ...paramsPlan, doctorId]
+        );
+
+        // ✅ Marque le mandat en attente du docteur comme traité (audit + suivi admin).
+        if (featureFlags.paymentMandates) {
+            await pool.query(
+                `UPDATE payment_mandates
+                 SET status = 'processed', processed_by = ?, processed_at = NOW()
+                 WHERE f_sysdoctor = ? AND status = 'pending'`,
+                [req.user.id, doctorId]
+            );
+        }
+
+        res.json({
+            message: `Abonnement activé jusqu'au ${nouvelleExpiration.toISOString().slice(0, 10)}.`,
+            expires_at: nouvelleExpiration,
+        });
+    } catch (err) {
+        console.error("Erreur activate :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// Action admin : exempter un docteur (compte fondateur, démos, partenaire).
+app.post('/api/admin/subscriptions/:doctorId/exempt', authenticateToken, isAdmin,
+    audit('subscription_exempt', 'doctor', req => req.params.doctorId),
+    async (req, res) => {
+    if (!featureFlags.doctorSubscription) return res.status(503).json({ message: "Migration souscription non appliquée." });
+    const doctorId = parseInt(req.params.doctorId, 10);
+    if (!Number.isInteger(doctorId)) return res.status(400).json({ message: "doctorId invalide." });
+    try {
+        const [r] = await pool.query(
+            `UPDATE doctors
+             SET subscription_status = 'exempt',
+                 subscription_expires_at = NULL,
+                 subscription_updated_at = NOW(),
+                 subscription_updated_by = ?
+             WHERE id = ?`,
+            [req.user.id, doctorId]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ message: "Docteur introuvable." });
+        res.json({ message: "Docteur exempté d'abonnement." });
+    } catch (err) {
+        console.error("Erreur exempt :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// Action admin : annuler / suspendre un abonnement.
+app.post('/api/admin/subscriptions/:doctorId/cancel', authenticateToken, isAdmin,
+    audit('subscription_cancel', 'doctor', req => req.params.doctorId),
+    async (req, res) => {
+    if (!featureFlags.doctorSubscription) return res.status(503).json({ message: "Migration souscription non appliquée." });
+    const doctorId = parseInt(req.params.doctorId, 10);
+    if (!Number.isInteger(doctorId)) return res.status(400).json({ message: "doctorId invalide." });
+    try {
+        const [r] = await pool.query(
+            `UPDATE doctors
+             SET subscription_status = 'cancelled',
+                 subscription_updated_at = NOW(),
+                 subscription_updated_by = ?
+             WHERE id = ?`,
+            [req.user.id, doctorId]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ message: "Docteur introuvable." });
+        res.json({ message: "Abonnement annulé." });
+    } catch (err) {
+        console.error("Erreur cancel :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
 // 📚 Catalogue d'implants (lecture seule, accessible docteurs + admin).
 //    Le catalogue est GLOBAL — chaque docteur peut choisir n'importe quel implant
 //    à recevoir en stock ou à poser. C'est le STOCK qui est cloisonné par cabinet,
 //    pas le catalogue. Utilisé par les combobox de sélection (AjouterDoc, modal
 //    "Recevoir un lot" dans Biomatériaux).
-app.get('/api/implants/catalog', authenticateToken, async (req, res) => {
+app.get('/api/implants/catalog', authenticateToken, requireActiveSubscription, async (req, res) => {
     if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
     try {
         const [implants] = await pool.query(`
@@ -514,7 +958,7 @@ app.get('/api/implants/catalog', authenticateToken, async (req, res) => {
 //      1. Si un implant avec ce EAN14 existe déjà → on retourne l'existant (idempotent).
 //      2. Sinon, on crée un nouvel implant minimal et on retourne son id.
 //    La table `implants` a un UNIQUE KEY sur EAN14 — on s'en sert pour la déduplication.
-app.post('/api/implants/upsert', authenticateToken, valider(schemas.implantCreate), async (req, res) => {
+app.post('/api/implants/upsert', authenticateToken, requireActiveSubscription, valider(schemas.implantCreate), async (req, res) => {
     if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
 
     const { reference, summary, EAN14 } = req.body;
@@ -754,7 +1198,7 @@ function escapeHtml(s) {
 //        On crée la ligne patient_allx_implant et on y attache le document.
 //      - Mode "pose existante" : si pose_id est fourni, on attache le doc à cette pose
 //        (utilisé depuis le dossier patient pour ajouter un doc sur une pose déjà créée).
-app.post('/api/upload-document', authenticateToken, audit('upload_document', 'patient', req => req.body?.id_patient), upload.single('fichier'), async (req, res) => {
+app.post('/api/upload-document', authenticateToken, requireActiveSubscription, audit('upload_document', 'patient', req => req.body?.id_patient), upload.single('fichier'), async (req, res) => {
     try {
         const { id_patient, type_document, pose_id,
                 f_sysimplant, batch_number, expiry_date, tooth_palmer_number, date_treatment } = req.body;
@@ -1016,7 +1460,7 @@ app.get('/api/test-db', authenticateToken, isAdmin, async (req, res) => {
 
 // 🔁 Re-déclencher manuellement la vérification OCR d'un document attaché à une pose.
 //    Utile si la vérif initiale a échoué (Python pas trouvé, dépendance absente, etc.).
-app.post('/api/poses/:id/recheck', authenticateToken, audit('recheck_document', 'pose', req => req.params.id), async (req, res) => {
+app.post('/api/poses/:id/recheck', authenticateToken, requireActiveSubscription, audit('recheck_document', 'pose', req => req.params.id), async (req, res) => {
     if (!featureFlags.docVerification) {
         return res.status(503).json({ message: "Vérification OCR non disponible (migration manquante)." });
     }
@@ -1084,7 +1528,7 @@ app.post('/api/poses/:id/recheck', authenticateToken, audit('recheck_document', 
 
 // 🔁 Re-lancer l'OCR sur un document général (patient_documents). Mode "lecture seule" :
 //    aucune valeur attendue → le script extrait juste ce qu'il trouve.
-app.post('/api/documents/:id/recheck', authenticateToken, audit('recheck_document', 'document', req => req.params.id), async (req, res) => {
+app.post('/api/documents/:id/recheck', authenticateToken, requireActiveSubscription, audit('recheck_document', 'document', req => req.params.id), async (req, res) => {
     if (!featureFlags.docVerification) return res.status(503).json({ message: "Vérification OCR non disponible (migration manquante)." });
     if (!featureFlags.patientDocuments) return res.status(503).json({ message: "Table indisponible." });
     const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
@@ -1127,7 +1571,7 @@ app.post('/api/documents/:id/recheck', authenticateToken, audit('recheck_documen
 
 // 🗑️ Supprimer une pose (et son document attaché) — utile pour corriger une erreur de saisie.
 //    Seul le docteur poseur, un docteur lié au patient, ou un admin peut supprimer.
-app.delete('/api/poses/:id', authenticateToken, audit('delete_pose', 'pose', req => req.params.id), async (req, res) => {
+app.delete('/api/poses/:id', authenticateToken, requireActiveSubscription, audit('delete_pose', 'pose', req => req.params.id), async (req, res) => {
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
     if (syspatient) return res.status(403).json({ message: "Accès refusé." });
 
@@ -1171,7 +1615,7 @@ app.delete('/api/poses/:id', authenticateToken, audit('delete_pose', 'pose', req
 });
 
 // 🗑️ Supprimer un document général (table patient_documents).
-app.delete('/api/documents/:id', authenticateToken, audit('delete_document', 'document', req => req.params.id), async (req, res) => {
+app.delete('/api/documents/:id', authenticateToken, requireActiveSubscription, audit('delete_document', 'document', req => req.params.id), async (req, res) => {
     if (!featureFlags.patientDocuments) return res.status(503).json({ message: "Table indisponible." });
     const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
     if (syspatient) return res.status(403).json({ message: "Accès refusé." });
@@ -1215,7 +1659,7 @@ app.delete('/api/documents/:id', authenticateToken, audit('delete_document', 'do
 
 // --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ) ---
 // --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ POUR DOCTEUR ET ADMIN) ---
-app.get('/api/patients', authenticateToken, audit('list_patients', 'patient'), async (req, res) => {
+app.get('/api/patients', authenticateToken, requireActiveSubscription, audit('list_patients', 'patient'), async (req, res) => {
     try {
         const doctorId = req.user.f_sysdoctor;
         const patientId = req.user.f_syspatient;
@@ -1273,7 +1717,7 @@ function urlInvitation(tokenBrut) {
 }
 
 // Ajouter un nouveau patient
-app.post('/api/patients', authenticateToken, audit('create_patient', 'patient'), valider(schemas.patientCreate), async (req, res) => {
+app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('create_patient', 'patient'), valider(schemas.patientCreate), async (req, res) => {
     const { prenom, nom, email, civility, telephone, date_naissance, adresse, ville, code_postal } = req.body;
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
 
@@ -1659,7 +2103,7 @@ app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (
 
 // Route pour récupérer les biomatériaux (réservée docteurs et admins)
 // Le docteur ne voit que SON stock ; l'admin voit tout.
-app.get('/api/biomateriaux', authenticateToken, async (req, res) => {
+app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async (req, res) => {
     try {
         const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
         if (syspatient) {
@@ -1726,7 +2170,7 @@ app.get('/api/biomateriaux', authenticateToken, async (req, res) => {
 });
 
 // 📦 Recevoir un lot — ajoute une ligne de stock pour un docteur
-app.post('/api/biomateriaux/stock', authenticateToken, audit('add_stock', 'implant', req => req.body?.f_sysimplant),
+app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription, audit('add_stock', 'implant', req => req.body?.f_sysimplant),
     valider(schemas.stock), async (req, res) => {
     const { f_sysimplant, batch_number, expiry_date, quantity, comment } = req.body;
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
@@ -2053,7 +2497,7 @@ app.get('/api/stats/top-implants', authenticateToken, async (req, res) => {
 });
 
 // Recherche d'un implant par code (EAN14, référence catalogue ou numéro de lot)
-app.get('/api/scan/:code', authenticateToken, async (req, res) => {
+app.get('/api/scan/:code', authenticateToken, requireActiveSubscription, async (req, res) => {
     try {
         if (req.user.f_syspatient) {
             return res.status(403).json({ message: "Accès refusé." });
@@ -2112,7 +2556,7 @@ app.get('/api/scan/:code', authenticateToken, async (req, res) => {
 });
 
 // Route pour le registre de traçabilité
-app.get('/api/tracabilite', authenticateToken, async (req, res) => {
+app.get('/api/tracabilite', authenticateToken, requireActiveSubscription, async (req, res) => {
     try {
         // 🔒 SÉCURISÉ : On lit l'identité depuis le vigile !
         const sysdoctor = req.user.f_sysdoctor;
@@ -2262,7 +2706,7 @@ app.put('/api/user/profile', authenticateToken, async (req, res) => {
 });
 
 // --- 1. RÉCUPÉRER UN PATIENT DÉTAILLÉ ---
-app.get('/api/patients/:id', authenticateToken, audit('view_patient', 'patient', req => req.params.id), async (req, res) => {
+app.get('/api/patients/:id', authenticateToken, requireActiveSubscription, audit('view_patient', 'patient', req => req.params.id), async (req, res) => {
     try {
         const { id } = req.params;
         const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
@@ -2304,7 +2748,7 @@ app.get('/api/patients/:id', authenticateToken, audit('view_patient', 'patient',
 });
 
 // MODIFIER UN PATIENT
-app.put('/api/patients/:id', authenticateToken, audit('update_patient', 'patient', req => req.params.id), valider(schemas.patientUpdate), async (req, res) => {
+app.put('/api/patients/:id', authenticateToken, requireActiveSubscription, audit('update_patient', 'patient', req => req.params.id), valider(schemas.patientUpdate), async (req, res) => {
     try {
         const { id } = req.params;
         const data = req.body;
@@ -2341,7 +2785,7 @@ app.put('/api/patients/:id', authenticateToken, audit('update_patient', 'patient
 });
 
 // SUPPRIMER UN PATIENT
-app.delete('/api/patients/:id', authenticateToken, audit('delete_patient', 'patient', req => req.params.id), async (req, res) => {
+app.delete('/api/patients/:id', authenticateToken, requireActiveSubscription, audit('delete_patient', 'patient', req => req.params.id), async (req, res) => {
     try {
         const { id } = req.params;
         const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
