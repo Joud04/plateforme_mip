@@ -108,6 +108,24 @@ const schemas = {
         //    Si absent ou false → 400. Stocké en BDD via colonne consent_cgu_datetime.
         consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
     }),
+    // ✏️ Mise à jour du profil utilisateur (PUT /api/user/profile). Tous les champs
+    //    sont optionnels — l'endpoint n'update que ceux fournis. Les contraintes
+    //    métiers (mot de passe fort, vérif ancien mot de passe) sont gérées en plus.
+    profileUpdate: z.object({
+        username: z.string().min(2).max(80).optional(),
+        email: z.string().email().max(120).optional(),
+        password: z.string().max(200).optional(),
+        currentPassword: z.string().max(200).optional(),
+        civility: z.union([z.string(), z.number()]).optional(),
+        medical_assoc_number: z.string().max(50).optional().nullable(),
+        first_name: z.string().max(50).optional(),
+        last_name: z.string().max(50).optional(),
+        phone: z.string().max(40).optional().nullable(),
+    }).refine(
+        // Si on change le mot de passe, il doit respecter la politique de sécurité.
+        (d) => !d.password || d.password === '' || (d.password.length >= 12 && /[a-zA-Z]/.test(d.password) && /[0-9]/.test(d.password)),
+        { message: "Mot de passe : 12 caractères minimum, au moins une lettre et un chiffre.", path: ['password'] }
+    ),
     // 🌟 Inscription docteur ATOMIQUE — compte + plan + mandat SEPA en une transaction.
     //    Réutilise les mêmes règles que `register` (compte) et `submit-mandate` (mandat)
     //    afin que les validations côté frontend (validators.js) restent alignées.
@@ -2602,19 +2620,32 @@ app.get('/api/admin/tickets', authenticateToken, isAdmin, async (req, res) => {
 
 // Mettre à jour un ticket (admin)
 app.put('/api/admin/tickets/:id', authenticateToken, isAdmin, async (req, res) => {
-    const { status, admin_response } = req.body;
+    const ticketId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(ticketId) || ticketId < 1) {
+        return res.status(400).json({ message: "ID ticket invalide." });
+    }
+    const { status, admin_response } = req.body || {};
     const validStatuses = ['ouvert', 'en_cours', 'resolu', 'ferme'];
     if (status && !validStatuses.includes(status)) {
         return res.status(400).json({ message: "Statut invalide." });
     }
+    if (admin_response !== undefined && typeof admin_response !== 'string') {
+        return res.status(400).json({ message: "Réponse admin invalide." });
+    }
+    if (admin_response && admin_response.length > 5000) {
+        return res.status(400).json({ message: "Réponse admin trop longue (max 5000 caractères)." });
+    }
 
     try {
+        // Les fragments SQL ci-dessous sont des constantes (hardcodés dans le code),
+        // jamais issus du body utilisateur → pas d'injection possible. Les valeurs
+        // dynamiques voyagent toujours via `params` et placeholders `?`.
         const updates = [];
         const params = [];
         if (status) { updates.push('status = ?'); params.push(status); }
         if (admin_response !== undefined) { updates.push('admin_response = ?'); params.push(admin_response); }
         updates.push('datetime_update = NOW()');
-        params.push(req.params.id);
+        params.push(ticketId);
 
         await pool.query(`UPDATE tickets SET ${updates.join(', ')} WHERE id = ?`, params);
         res.json({ message: "Ticket mis à jour." });
@@ -2840,21 +2871,19 @@ app.get('/api/user/profile', authenticateToken, async (req, res) => {
 });
 
 // --- METTRE À JOUR LE PROFIL ---
-app.put('/api/user/profile', authenticateToken, async (req, res) => {
+app.put('/api/user/profile', authenticateToken, valider(schemas.profileUpdate), async (req, res) => {
     try {
         // 🔒 SÉCURISÉ : Identité lue depuis le token
         const { id, f_sysdoctor, f_syspatient } = req.user;
-        const updates = req.body;
+        const updates = req.body;  // déjà validé par Zod
 
-        // 🛡️ Validation des champs basiques (zod côté lourd ; ici on est compact)
-        if (updates.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updates.email)) {
-            return res.status(400).json({ message: "Email invalide." });
+        // username + email sont validés par Zod (formats + longueur), ici on update.
+        if (updates.username || updates.email) {
+            await pool.query(
+                'UPDATE users SET username = COALESCE(?, username), email = COALESCE(?, email) WHERE id = ?',
+                [updates.username || null, updates.email || null, id]
+            );
         }
-        if (updates.username && (updates.username.length < 2 || updates.username.length > 80)) {
-            return res.status(400).json({ message: "Nom d'utilisateur : 2 à 80 caractères." });
-        }
-
-        await pool.query('UPDATE users SET username = ?, email = ? WHERE id = ?', [updates.username, updates.email, id]);
 
         if (updates.password && updates.password.trim() !== '') {
             // 🛡️ Vérifier l'ancien mot de passe avant de le changer (anti session-hijack)
@@ -2865,23 +2894,19 @@ app.put('/api/user/profile', authenticateToken, async (req, res) => {
             if (rows.length === 0 || !(await bcrypt.compare(updates.currentPassword, rows[0].password))) {
                 return res.status(403).json({ message: "Mot de passe actuel incorrect." });
             }
-            // Politique de mot de passe : 12+ caractères, une lettre, un chiffre
-            if (updates.password.length < 12 || !/[a-zA-Z]/.test(updates.password) || !/[0-9]/.test(updates.password)) {
-                return res.status(400).json({ message: "Mot de passe : 12 caractères minimum, au moins une lettre et un chiffre." });
-            }
             const hashedPassword = await bcrypt.hash(updates.password, BCRYPT_ROUNDS);
             await pool.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, id]);
         }
 
-        if (f_sysdoctor) {
+        if (f_sysdoctor && (updates.civility !== undefined || updates.medical_assoc_number !== undefined)) {
             await pool.query(
-                'UPDATE doctors SET civility = ?, medical_assoc_number = ? WHERE id = ?', 
-                [updates.civility, updates.medical_assoc_number, f_sysdoctor] 
+                'UPDATE doctors SET civility = COALESCE(?, civility), medical_assoc_number = COALESCE(?, medical_assoc_number) WHERE id = ?',
+                [updates.civility ?? null, updates.medical_assoc_number ?? null, f_sysdoctor]
             );
-        } else if (f_syspatient) {
+        } else if (f_syspatient && (updates.first_name || updates.last_name || updates.phone !== undefined)) {
             await pool.query(
-                'UPDATE patients SET first_name = ?, last_name = ?, phone = ? WHERE id = ?', 
-                [updates.first_name, updates.last_name, updates.phone || '', f_syspatient]
+                'UPDATE patients SET first_name = COALESCE(?, first_name), last_name = COALESCE(?, last_name), phone = COALESCE(?, phone) WHERE id = ?',
+                [updates.first_name || null, updates.last_name || null, updates.phone ?? null, f_syspatient]
             );
         }
 

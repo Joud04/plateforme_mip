@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
@@ -67,6 +67,37 @@ export default function Abonnement({ onOpenCmdK }) {
     window.location.assign('/login');
   };
 
+  // 🔐 Accès admin discret (visiteur non connecté uniquement) :
+  //    - Triple-clic sur le titre "Abonnement" → ouvre /login
+  //    - Raccourci clavier Ctrl+Shift+L → ouvre /login
+  //    Aucun élément visible pour le visiteur lambda. Les admins/Gabriel mémorisent
+  //    la convention. Comportement sans effet pour les utilisateurs déjà connectés.
+  const compteurClics = useRef(0);
+  const timerClics = useRef(null);
+  const titreClickStaff = () => {
+    if (utilisateurConnecte) return;
+    compteurClics.current += 1;
+    if (compteurClics.current >= 3) {
+      compteurClics.current = 0;
+      navigate('/login');
+      return;
+    }
+    if (timerClics.current) clearTimeout(timerClics.current);
+    timerClics.current = setTimeout(() => { compteurClics.current = 0; }, 800);
+  };
+  useEffect(() => {
+    if (utilisateurConnecte) return undefined;
+    const onKeyDown = (e) => {
+      // Ctrl+Shift+L (ou Cmd+Shift+L sur Mac)
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'L' || e.key === 'l')) {
+        e.preventDefault();
+        navigate('/login');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [utilisateurConnecte, navigate]);
+
   const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
 
   const statutBadge = (statut) => {
@@ -90,7 +121,20 @@ export default function Abonnement({ onOpenCmdK }) {
           publique a un PageHeader simple avec les boutons Connexion / Créer un compte. */}
       {utilisateurConnecte && <Header onOpenCmdK={onOpenCmdK} />}
       <PageHeader
-        title="Abonnement"
+        title={
+          utilisateurConnecte ? (
+            'Abonnement'
+          ) : (
+            // 🔐 Triple-clic sur le titre = porte d'accès admin (cf. titreClickStaff).
+            <span
+              onClick={titreClickStaff}
+              style={{ cursor: 'default', userSelect: 'none' }}
+              title=""  /* tooltip vide : pas de hint pour le visiteur */
+            >
+              Abonnement
+            </span>
+          )
+        }
         subtitle={utilisateurConnecte
           ? "Choisis ton plan, l'administrateur active ton compte après réception du paiement."
           : "Découvre les tarifs de la plateforme MIP et crée ton compte praticien."}

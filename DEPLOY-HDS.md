@@ -183,6 +183,16 @@ node scripts/create-admin.cjs admin@myimplantpassport.eu admin "<MotDePasseSuper
 
 **Note ce mot de passe** — tu pourras le changer ensuite depuis `/profil`.
 
+> ⚠️ **Important** : depuis le flow d'onboarding paid-first (v2026-05-29), l'inscription
+> docteur via la page publique nécessite un mandat SEPA signé. Les admins (compte créé
+> ci-dessus, sans `f_sysdoctor`) **ne sont pas concernés** par cette contrainte et accèdent
+> normalement via `/login` (URL directe ou triple-clic / `Ctrl+Shift+L` sur le titre de la
+> page d'accueil — cf. Étape 11 plus bas).
+>
+> Si tu veux ajouter un **compte de démo exempté** (équivalent au compte "Gabriel" en dev),
+> inscris-le via le wizard `/abonnement/inscription`, puis depuis l'admin
+> `/admin/abonnements` → action **"Exempter"** sur son profil.
+
 ---
 
 ## Étape 7 — Démarrer le backend avec pm2
@@ -300,12 +310,22 @@ Tu dois avoir `HTTP/2 200` avec un header `strict-transport-security`.
 
 ## Étape 11 — Tester la plateforme
 
+> ℹ️ **Important — flow d'accès depuis la v2026-05-29** : la racine `/` n'affiche
+> plus le login mais le **catalogue des plans d'abonnement**. La plateforme est
+> strictement réservée aux comptes ayant signé un mandat SEPA. Aucun bouton
+> « Se connecter » n'est visible publiquement.
+
 Dans ton navigateur :
 
-1. **Page d'accueil** : https://www.myimplantpassport.eu/ → écran de login MIP.
+1. **Page d'accueil (visiteur)** : https://www.myimplantpassport.eu/ → catalogue des 5 plans (Praticien Solo S/L, Laboratoire, Centre dentaire S/L). Aucun moyen visible de se connecter.
 2. **Pages légales** : https://www.myimplantpassport.eu/mentions-legales — doivent s'afficher sans erreur.
-3. **Connexion admin** : `admin@myimplantpassport.eu` / le mot de passe créé à l'étape 6.
+3. **Connexion admin (3 méthodes possibles)** :
+   - **URL directe** : https://www.myimplantpassport.eu/login → l'admin tape l'URL dans la barre
+   - **Triple-clic** sur le titre « Abonnement » de la page d'accueil → ouvre `/login`
+   - **Raccourci clavier** `Ctrl+Shift+L` (`Cmd+Shift+L` sur Mac) sur la page d'accueil → ouvre `/login`
+   Login : `admin@myimplantpassport.eu` / le mot de passe créé à l'étape 6.
 4. **Health backend** : https://www.myimplantpassport.eu/api/health → JSON avec `status:"ok"`.
+5. **Inscription docteur** : clic « Acheter » sur un plan → wizard `/abonnement/inscription?plan=xxx` → remplit infos compte + RIB + mandat SEPA → compte + mandat créés en transaction atomique → statut `pending` → admin active via `/admin/abonnements`.
 
 Si erreur :
 - `502 Bad Gateway` → backend Node pas accessible. Vérifie `pm2 status` et `pm2 logs mip-backend`.
@@ -335,16 +355,66 @@ JdS :      *
 
 Avant de communiquer le lien à des utilisateurs, vérifie :
 
+**Infrastructure / TLS**
 - [ ] HTTPS fonctionne et les headers de sécurité sont là (`curl -I https://www.myimplantpassport.eu/`)
-- [ ] `/api/health` répond `ok` et liste les `features` toutes à `true`
-- [ ] Login admin OK
-- [ ] Création d'un docteur de test (page /register) → consentement RGPD demandé
-- [ ] Le backend ne loggue PAS de stack trace en cas d'erreur (regarder `pm2 logs`)
+- [ ] `Strict-Transport-Security` présent (HSTS via Helmet)
+- [ ] Certificat Let's Encrypt avec renouvellement auto Hestia
+- [ ] `/api/health` répond `ok` et liste les `features` toutes à `true` (notamment `doctorSubscription`, `paymentMandates`, `userIsActive`, `auditLogTable`, `patientInvitations`)
+
+**Auth & comptes**
+- [ ] Login admin OK via `/login` direct (pas de bouton public)
+- [ ] Triple-clic sur titre /abonnement et raccourci `Ctrl+Shift+L` ouvrent `/login`
+- [ ] Inscription docteur via `/abonnement/inscription` fonctionne (compte + mandat créés ensemble)
+- [ ] L'ancien `/api/register` rejette `role=docteur` (HTTP 400)
+- [ ] "Se souvenir de moi" sur `/login` : cookie de 30 jours si coché, sinon 24h
+
+**Configuration backend**
+- [ ] Le backend ne loggue PAS de stack trace en cas d'erreur (`pm2 logs` → seul `"message":"Erreur serveur."` côté API)
 - [ ] `.env` est en `chmod 600` et **pas** dans le webroot accessible publiquement
-- [ ] `backend/uploads/` existe et est writable par le user Node
+- [ ] `JWT_SECRET` est unique (différent de dev), ≥ 32 caractères, généré via `openssl rand -hex 32`
+- [ ] `NODE_ENV=production` dans `.env`
+- [ ] `BCRYPT_ROUNDS=12` minimum
+- [ ] `CORS_ORIGIN` ne contient QUE les domaines de prod (pas de `localhost`)
+- [ ] `backend/uploads/` existe, writable par le user Node, **pas servi directement par Apache** (passe par le proxy authentifié `/uploads/:filename`)
+
+**Données sensibles**
+- [ ] **IBAN/mandats SEPA** : stockés en clair en BDD (acceptable car chiffrement at-rest assuré au niveau **disque** par Secure4all HDS). Accès restreint aux admins via `/api/admin/mandates/:id` avec audit log. **Si tu veux un chiffrement applicatif supplémentaire** : voir section « Renforcement V2 » plus bas.
+- [ ] `ICS SEPA` à renseigner dans `frontend/src/pages/AbonnementInscription.jsx` et `AbonnementPaiement.jsx` (placeholder actuel : `FR00ZZZ000000`) — obtenir auprès de ta banque pour les vrais prélèvements.
+
+**BDD & migrations**
+- [ ] Toutes les migrations appliquées : vérifier `/api/health` → `features` tous `true`
+- [ ] Compte Gabriel (`f_sysdoctor=27` dans le seed initial) en `subscription_status='exempt'` si tu veux le garder comme compte de démo. À ajuster selon ton vrai compte fondateur.
 - [ ] phpMyAdmin n'est accessible qu'aux admins (protection .htpasswd côté Hestia)
-- [ ] La BDD `_test` peut être désactivée ou réservée à des tests
+- [ ] La BDD `_test` est désactivée ou réservée à des tests
+
+**RGPD & légal**
 - [ ] Pages légales accessibles (`/mentions-legales`, `/cgu`, `/politique-confidentialite`)
+- [ ] Email DPO renseigné (`dpo@myimplantpassport.eu`)
+- [ ] Consentement CGU+RGPD obligatoire à l'inscription (case à cocher dans le wizard)
+- [ ] Mandat SEPA conforme : ICS, RUM générée, IP d'acceptation horodatée
+- [ ] CRON purge audit_log > 3 ans actif (Étape 12)
+- [ ] Backup mysqldump quotidien actif (cf. bas du document)
+
+---
+
+## Renforcement V2 (optionnel)
+
+### Chiffrement applicatif IBAN
+Si tu veux ajouter une couche de chiffrement AES-256-GCM au-dessus du chiffrement disque HDS :
+- Générer une clé : `openssl rand -hex 32` → variable env `IBAN_ENCRYPTION_KEY`
+- Modifier `payment_mandates.iban` pour stocker le chiffré au lieu du clair
+- Ajouter une colonne `iban_last4` (en clair) pour l'affichage docteur (`****1234`)
+- Adapter `POST /api/me/subscription/submit-mandate` (chiffre à l'insert) et `GET /api/admin/mandates/:id` (déchiffre).
+
+Le gain réel est limité (la clé doit être lisible par l'app, donc compromise si le serveur est compromis), mais peut être exigé par certaines certifications.
+
+### Migration vers Stripe Checkout
+Actuellement le paiement est **manuel** : le docteur signe le mandat SEPA, l'admin valide puis fait le prélèvement. Pour automatiser :
+- Compte Stripe + Stripe Customer Portal + webhooks
+- Endpoint `/api/webhooks/stripe` qui synchronise les statuts
+- Suppression du formulaire RIB côté docteur (Stripe le collecte)
+
+Chantier estimé 1–2 semaines.
 
 ---
 
