@@ -26,17 +26,32 @@ const AI_LONGUEUR_FIXE = {
  * Tente de parser une chaîne au format GS1-128 / Datamatrix UDI.
  * Retourne `null` si la chaîne ne ressemble pas à du GS1 (ex : EAN seul, n° de lot tapé).
  *
+ * Formats acceptés :
+ *   - Format brut sans parenthèses :  0103701045271024173012011226010110260116-033/P
+ *     (séparateur FNC1 invisible entre champs de longueur variable)
+ *   - Format humain AVEC parenthèses : (01)03701045271024(17)301201(11)260101(10)260116-033/P
+ *     (utilisé par beaucoup de douchettes en sortie "lisible")
+ *
  * @param {string} brut - chaîne reçue du scanner
- * @returns {{ ean14?: string, lot?: string, peremption?: string, serial?: string } | null}
+ * @returns {{ ean14?: string, lot?: string, peremption?: string, serial?: string, production?: string } | null}
  */
 export function parserGS1(brut) {
     if (!brut || typeof brut !== 'string') return null;
 
-    // Certains scanners préfixent par "]d2" (symbology identifier Datamatrix GS1).
-    let chaine = brut.replace(/^\]d2/i, '').replace(/^\]C1/i, '');
+    // 🔖 Préfixes "symbology identifier" que certains scanners ajoutent en tête :
+    //    ]d2 = Datamatrix GS1, ]C1 = GS1-128, ]Q1/]Q3 = QR avec GS1, ]e0 = autre GS1.
+    let chaine = brut.replace(/^\](?:d2|C1|Q[13]|e0)/i, '');
 
-    // Heuristique : pour être considéré GS1, il faut commencer par un AI à 2 chiffres
-    // suivi d'au moins une donnée, ET contenir au moins un AI parmi (01)(10)(17).
+    // 🪶 Format HUMAIN (AVEC parenthèses) — fréquent avec les douchettes médicales en
+    //    mode "lisible". Ex : "(01)037...(17)301201(10)L01". On le détecte au premier
+    //    caractère et on convertit les parenthèses en séparateur FNC1 entre AI.
+    if (chaine.startsWith('(')) {
+        chaine = chaine
+            .replace(/\((\d{2,4})\)/g, (_, ai) => FNC1 + ai)   // (AI) → ⟨FNC1⟩AI
+            .replace(new RegExp(`^${FNC1}`), '');               // on retire le FNC1 initial
+    }
+
+    // Heuristique : pour être considéré GS1, il faut commencer par un AI à 2 chiffres.
     if (!/^\d{2}/.test(chaine)) return null;
 
     const champs = {};
@@ -70,6 +85,7 @@ export function parserGS1(brut) {
         switch (ai) {
             case '01': champs.ean14 = valeur; break;
             case '10': champs.lot = valeur; break;
+            case '11': champs.production = formaterDateGS1(valeur); break;   // 🆕 date de fabrication
             case '17': champs.peremption = formaterDateGS1(valeur); break;
             case '21': champs.serial = valeur; break;
             default: /* AI ignoré pour V1 */ break;

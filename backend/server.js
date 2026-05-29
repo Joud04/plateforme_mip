@@ -507,6 +507,58 @@ app.get('/api/implants/catalog', authenticateToken, async (req, res) => {
     }
 });
 
+// 🆕 Upsert d'un implant depuis un scan QR/Datamatrix (docteur ou admin).
+//    Cas d'usage : la douchette extrait un EAN14 inconnu du catalogue → le docteur
+//    veut créer l'implant catalogue sans passer par l'admin.
+//    Logique :
+//      1. Si un implant avec ce EAN14 existe déjà → on retourne l'existant (idempotent).
+//      2. Sinon, on crée un nouvel implant minimal et on retourne son id.
+//    La table `implants` a un UNIQUE KEY sur EAN14 — on s'en sert pour la déduplication.
+app.post('/api/implants/upsert', authenticateToken, valider(schemas.implantCreate), async (req, res) => {
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+
+    const { reference, summary, EAN14 } = req.body;
+    if (!EAN14) {
+        return res.status(400).json({ message: "EAN14 obligatoire pour l'upsert depuis scan." });
+    }
+
+    try {
+        // 1. Implant déjà présent avec cet EAN14 ? → on le retourne tel quel.
+        const [existant] = await pool.query(
+            'SELECT id, reference, summary, EAN14 FROM implants WHERE EAN14 = ? LIMIT 1',
+            [EAN14]
+        );
+        if (existant.length > 0) {
+            return res.json({ ...existant[0], created: false });
+        }
+
+        // 2. Création. On suit le pattern de POST /api/admin/implants (colonnes FK
+        //    optionnelles laissées à leurs valeurs SQL par défaut) mais on trace
+        //    correctement l'auteur via f_user_insert pour l'audit HDS.
+        const [r] = await pool.query(
+            'INSERT INTO implants (reference, summary, EAN14, f_user_insert, datetime_insert) VALUES (?, ?, ?, ?, NOW())',
+            [reference, summary || '', EAN14, req.user.id]
+        );
+        res.status(201).json({
+            id: r.insertId,
+            reference,
+            summary: summary || '',
+            EAN14,
+            created: true,
+        });
+    } catch (err) {
+        // 🚨 La référence catalogue a une UNIQUE KEY (f_supplier, reference) — si
+        //    deux marques ont la même référence (ex : "L10"), le second insert plante.
+        if (err.code === 'ER_DUP_ENTRY') {
+            return res.status(409).json({
+                message: `Référence "${reference}" déjà utilisée dans le catalogue — choisis une référence unique.`,
+            });
+        }
+        console.error("Erreur upsert implant :", err);
+        res.status(500).json({ message: "Erreur lors de l'enregistrement de l'implant." });
+    }
+});
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -1692,6 +1744,42 @@ app.post('/api/biomateriaux/stock', authenticateToken, audit('add_stock', 'impla
         const [imp] = await pool.query('SELECT id FROM implants WHERE id = ?', [f_sysimplant]);
         if (imp.length === 0) return res.status(400).json({ message: "Implant inconnu." });
 
+        // 🔁 Consolidation : si un lot strictement identique (même implant, même numéro
+        //    de lot, même péremption, même docteur) existe déjà, on incrémente la quantité
+        //    au lieu de créer une nouvelle ligne. Sinon c'est physiquement le MÊME lot
+        //    reçu en plusieurs fois et le docteur voyait deux lignes dupliquées (cf bug
+        //    constaté sur l'écran Biomatériaux).
+        //    On exige batch_number ET expiry_date non vides pour pouvoir dédupliquer
+        //    sereinement — sans ces deux clés métier, on ne peut pas garantir l'unicité.
+        if (batch_number && expiry_date) {
+            const whereDoctor = featureFlags.stockByDoctor ? 'AND f_sysdoctor = ?' : '';
+            const paramsDedup = featureFlags.stockByDoctor
+                ? [f_sysimplant, batch_number, expiry_date, sysdoctor]
+                : [f_sysimplant, batch_number, expiry_date];
+            const [existants] = await pool.query(
+                `SELECT id, quantity FROM implant_allx_stock
+                 WHERE f_sysimplant = ? AND batch_number = ? AND expiry_date = ? ${whereDoctor}
+                 LIMIT 1`,
+                paramsDedup
+            );
+            if (existants.length > 0) {
+                const ancien = existants[0];
+                const nouvelleQuantite = (ancien.quantity || 0) + qty;
+                await pool.query(
+                    `UPDATE implant_allx_stock
+                     SET quantity = ?, f_user_update = ?, datetime_update = NOW()
+                     WHERE id = ?`,
+                    [nouvelleQuantite, userId, ancien.id]
+                );
+                return res.status(200).json({
+                    message: `Lot existant consolidé (${ancien.quantity} + ${qty} = ${nouvelleQuantite}).`,
+                    id: ancien.id,
+                    consolidated: true,
+                    nouvelle_quantite: nouvelleQuantite,
+                });
+            }
+        }
+
         const sql = featureFlags.stockByDoctor
             ? `INSERT INTO implant_allx_stock
                  (date, f_sysimplant, batch_number, expiry_date, f_sysdoctor, quantity, comment, f_user_insert, datetime_insert)
@@ -1705,7 +1793,7 @@ app.post('/api/biomateriaux/stock', authenticateToken, audit('add_stock', 'impla
             : [f_sysimplant, batch_number, expiry_date, qty, comment || null, userId];
 
         const [r] = await pool.query(sql, params);
-        res.status(201).json({ message: "Lot enregistré.", id: r.insertId });
+        res.status(201).json({ message: "Lot enregistré.", id: r.insertId, consolidated: false });
     } catch (err) {
         console.error("Erreur add_stock :", err);
         res.status(500).json({ message: "Erreur serveur." });
