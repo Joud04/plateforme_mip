@@ -162,10 +162,6 @@ export const Confidentialite = () => (
                     <td style={{ padding: '8px 4px' }}>Gestion du compte utilisateur</td>
                     <td style={{ padding: '8px 4px' }}>Exécution du contrat (CGU)</td>
                 </tr>
-                <tr style={{ borderBottom: '1px solid var(--border-2)' }}>
-                    <td style={{ padding: '8px 4px' }}>Partage avec partenaires (logiciel cabinet WeClever)</td>
-                    <td style={{ padding: '8px 4px' }}>Consentement explicite du patient (opt-in)</td>
-                </tr>
                 <tr>
                     <td style={{ padding: '8px 4px' }}>Logs d'accès (audit HDS)</td>
                     <td style={{ padding: '8px 4px' }}>Obligation légale (HDS)</td>
@@ -193,9 +189,8 @@ export const Confidentialite = () => (
             <li><strong>Accès</strong> à vos données ;</li>
             <li><strong>Rectification</strong> de données inexactes ;</li>
             <li><strong>Effacement</strong> (« droit à l'oubli ») sous réserve des obligations légales de conservation ;</li>
-            <li><strong>Portabilité</strong> de vos données (export structuré, ex. passeport implantaire en PDF) ;</li>
-            <li><strong>Opposition</strong> et <strong>limitation</strong> du traitement ;</li>
-            <li><strong>Retrait du consentement</strong> au partage avec partenaires à tout moment.</li>
+            <li><strong>Portabilité</strong> de vos données (export structuré) ;</li>
+            <li><strong>Opposition</strong> et <strong>limitation</strong> du traitement.</li>
         </ul>
         <p>
             Pour exercer ces droits : <a href="mailto:dpo@myimplantpassport.eu" style={{ color: 'var(--accent)' }}>dpo@myimplantpassport.eu</a>

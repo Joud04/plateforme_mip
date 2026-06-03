@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import Icon from '../components/Icon';
 import { Button, Input } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 export default function Login({ onLogin }) {
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [formData, setFormData] = useState({ email: '', password: '' });
   // 🔐 Se souvenir de moi : étend la durée du cookie/JWT de 24h à 30j côté backend.
@@ -41,11 +40,11 @@ export default function Login({ onLogin }) {
         // 🎯 Redirige vers `next` si fourni (ex: /abonnement/paiement?plan=solo_s),
         //    sinon vers la racine. window.location.assign force un reload qui re-trigger
         //    le chargement de la subscription dans App.jsx (état frais).
-        if (nextSafe) {
-          window.location.assign(nextSafe);
-        } else {
-          navigate('/');
-        }
+        //    ⚠️ On utilise window.location.assign même pour la racine (et pas navigate('/')) :
+        //    au moment du clic, l'arbre est encore monté sur le Router PUBLIC (isAuthenticated
+        //    pas encore basculé). Un navigate('/') y serait capté par le catch-all public et
+        //    renverrait vers /abonnement. Le reload remonte App authentifié → '/' = Dashboard.
+        window.location.assign(nextSafe || '/');
       } else {
         setErrorMsg(data.message || 'Email ou mot de passe incorrect.');
       }
