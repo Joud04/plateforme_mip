@@ -1,7 +1,9 @@
 // 🌐 Configuration API centralisée
-//    En dev : VITE_API_URL=http://localhost:5000 (cf. frontend/.env)
-//    En prod : VITE_API_URL=https://api.myimplantpassport.com (build-time)
-export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5000';
+//    En dev (Vite) : http://localhost:5000 par défaut (backend séparé).
+//    En build (serveur unifié) : chaîne vide → appels API same-origin (`/api/...`),
+//    servis par le même process Node qui sert l'interface. Surchargeable via
+//    VITE_API_URL pour un déploiement où l'API est sur un autre domaine.
+export const API_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:5000' : '');
 
 // 🍪 La session vit dans un cookie httpOnly servi par le backend (anti-XSS, recommandé HDS).
 //    Toutes les requêtes doivent envoyer credentials: 'include' pour que le cookie suive.

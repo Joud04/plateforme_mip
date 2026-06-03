@@ -15,8 +15,7 @@ import { fileURLToPath } from 'url';
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
-import { genererApiKey, construireAuthApiKey } from './lib/apiKeys.js';
-import { genererPasseport } from './lib/generatePassport.js';
+import { validerIBAN, validerBIC } from './lib/validation.js';
 
 dotenv.config();
 
@@ -270,11 +269,8 @@ const featureFlags = {
     docVerification: false,     // colonne patient_allx_implant.doc_verification (doc_verification.sql)
     patientInvitations: false,  // table patient_invitations (2026-05-13_patient_invitations.sql) — lien magique
     patientDocuments: false,    // table patient_documents (2026-05-13_patient_documents.sql) — docs hors pose
-    apiKeysTable: false,        // table api_keys (external_integrations.sql) — auth M2M partenaires
-    externalIdMapping: false,   // colonnes external_source/external_id sur patients
-    patientConsent: false,      // colonnes consent_share_with_partners sur patients
-    auditLogSource: false,      // colonne audit_log.source — distinguer mip_ui / weclever / ...
-    implantNullableLot: false,  // patient_allx_implant.batch_number rendu NULLABLE pour pré-actes WeClever
+    auditLogSource: false,      // colonne audit_log.source — distinguer la provenance des écritures
+    implantNullableLot: false,  // patient_allx_implant.batch_number rendu NULLABLE (création de pose sans lot)
     userConsentCgu: false,      // users.consent_cgu_datetime — RGPD (user_consent_cgu.sql)
     doctorSubscription: false,  // doctors.subscription_* (2026-05-29_doctor_subscription.sql)
     paymentMandates: false,     // table payment_mandates (2026-05-29_payment_mandates.sql)
@@ -303,9 +299,6 @@ async function detecterTable(table) {
     featureFlags.docVerification       = await detecterColonne('patient_allx_implant', 'doc_verification');
     featureFlags.patientInvitations    = await detecterTable('patient_invitations');
     featureFlags.patientDocuments      = await detecterTable('patient_documents');
-    featureFlags.apiKeysTable          = await detecterTable('api_keys');
-    featureFlags.externalIdMapping     = await detecterColonne('patients', 'external_id');
-    featureFlags.patientConsent        = await detecterColonne('patients', 'consent_share_with_partners');
     featureFlags.auditLogSource        = await detecterColonne('audit_log', 'source');
     featureFlags.userConsentCgu        = await detecterColonne('users', 'consent_cgu_datetime');
     featureFlags.doctorSubscription    = await detecterColonne('doctors', 'subscription_status');
@@ -597,22 +590,7 @@ app.get('/api/subscription/plans', (req, res) => {
     res.json(PLANS_ABONNEMENT);
 });
 
-// 🔐 Validation IBAN selon norme ISO 13616 (mod 97 = 1 après réarrangement).
-function validerIBAN(brut) {
-    const clean = String(brut || '').replace(/\s/g, '').toUpperCase();
-    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(clean)) return null;
-    if (clean.length < 15 || clean.length > 34) return null;
-    // Déplace les 4 premiers caractères à la fin, convertit lettres → chiffres (A=10).
-    const rearranged = clean.slice(4) + clean.slice(0, 4);
-    const digits = rearranged.split('').map(c => {
-        if (/\d/.test(c)) return c;
-        return (c.charCodeAt(0) - 55).toString(); // A=10, B=11, ..., Z=35
-    }).join('');
-    // mod 97 itératif pour éviter overflow sur grand nombre.
-    let reste = 0;
-    for (const d of digits) reste = (reste * 10 + parseInt(d, 10)) % 97;
-    return reste === 1 ? clean : null;
-}
+// 🔐 validerIBAN / validerBIC : extraits dans ./lib/validation.js (purs, testés unitairement).
 
 // 🎫 Génère une Référence Unique de Mandat (RUM) — format MIP-YYYYMMDD-XXXXXXXX.
 function genererRUM() {
@@ -695,12 +673,11 @@ app.post('/api/me/subscription/submit-mandate', authenticateToken,
         return res.status(400).json({ message: "IBAN invalide — vérifie chaque chiffre et la longueur." });
     }
     let bicValide = null;
-    if (bic) {
-        const bicClean = String(bic).replace(/\s/g, '').toUpperCase();
-        if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bicClean)) {
+    if (bic && String(bic).trim()) {
+        bicValide = validerBIC(bic);
+        if (!bicValide) {
             return res.status(400).json({ message: "BIC invalide — 8 ou 11 caractères, format ISO 9362." });
         }
-        bicValide = bicClean;
     }
     const adresseClean = String(billing_address || '').trim();
     if (adresseClean.length < 5 || adresseClean.length > 200
@@ -1482,10 +1459,6 @@ app.post('/api/upload-document', authenticateToken, requireActiveSubscription, a
     }
 });
 
-app.get('/', (req, res) => {
-    res.send("Serveur Backend opérationnel");
-});
-
 // 🔒 /api/test-db : route de debug — réservée admin (en prod elle est désactivée).
 //    Avant : exposée publiquement, permettait à un attaquant de tester la santé MySQL.
 //    Préférer /api/health (pas de stack DB exposée).
@@ -2119,12 +2092,11 @@ app.post('/api/register-with-mandate', limiteurMotDePasse,
         return res.status(400).json({ message: "IBAN invalide — vérifie chaque chiffre." });
     }
     let bicValide = null;
-    if (data.bic) {
-        const bicClean = String(data.bic).replace(/\s/g, '').toUpperCase();
-        if (!/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(bicClean)) {
+    if (data.bic && String(data.bic).trim()) {
+        bicValide = validerBIC(data.bic);
+        if (!bicValide) {
             return res.status(400).json({ message: "BIC invalide." });
         }
-        bicValide = bicClean;
     }
     const adresseClean = String(data.billing_address).trim();
     if (!/^[a-zA-ZÀ-ÖØ-öø-ÿ0-9\s,'\-.°/]{5,200}$/.test(adresseClean)) {
@@ -3092,536 +3064,6 @@ app.get('/api/me', authenticateToken, async (req, res) => {
     }
 });
 
-// ==========================================
-// 🔌 INTÉGRATIONS PARTENAIRES (V1 : WeClever Dental)
-// ==========================================
-//   Le partenaire (logiciel de gestion de cabinet WeClever) appelle MIP via une
-//   clé API M2M (`X-API-Key: mip_<prefix>_<secret>`). La clé est scopée à un
-//   `f_sysdoctor` MIP : toutes les écritures/lectures sont automatiquement
-//   cloisonnées sur ce cabinet.
-//
-//   Toutes les ressources sont identifiées via le couple (external_source, external_id)
-//   pour permettre des rejeux idempotents et la corrélation bidirectionnelle.
-
-// 🔑 Token de consentement patient : lien magique envoyé par email après création WeClever.
-//    Le patient clique → on flip `consent_share_with_partners = 1`.
-function genererTokenConsentement() {
-    return crypto.randomBytes(32).toString('base64url');
-}
-function urlConsentement(tokenBrut) {
-    const base = process.env.BACKEND_PUBLIC_URL || `http://localhost:${PORT}`;
-    return `${base.replace(/\/$/, '')}/api/consent/confirm?token=${encodeURIComponent(tokenBrut)}`;
-}
-
-// 📋 Schémas Zod pour les payloads partenaires
-const schemasIntegration = {
-    patientUpsert: z.object({
-        external_id: z.string().min(1).max(128),
-        civility: z.union([z.string(), z.number()]).optional().nullable(),
-        first_name: z.string().min(1).max(50),
-        last_name: z.string().min(1).max(50),
-        email: z.string().email().max(50),
-        date_birth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format date YYYY-MM-DD").optional().nullable(),
-        country: z.string().max(3).optional().nullable(),
-        phone: z.string().max(40).optional().nullable(),
-    }),
-    implantCreate: z.object({
-        external_id: z.string().min(1).max(128),
-        patient_external_id: z.string().min(1).max(128),
-        date_treatment: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format date YYYY-MM-DD"),
-        tooth_palmer_number: z.union([z.string(), z.number()]),
-        comment: z.string().max(200).optional().nullable(),
-        batch_number: z.string().max(30).optional().nullable(),
-        expiry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
-        implant_reference: z.string().max(30).optional().nullable(),
-        type_acte: z.string().max(50).optional().nullable(),
-    }),
-    apiKeyCreate: z.object({
-        f_sysdoctor: z.number().int().positive(),
-        partner_name: z.string().min(1).max(64),
-        label: z.string().max(120).optional().nullable(),
-        scopes: z.string().min(1).max(255).optional(),
-        expires_at: z.string().optional().nullable(),
-    }),
-};
-
-// 🛡️ Middleware d'authentification API key (partagé entre tous les endpoints /api/integrations/*)
-const authApiKey = construireAuthApiKey(pool);
-
-// --- ADMIN : gestion des clés API ---
-
-app.get('/api/admin/api-keys', authenticateToken, isAdmin, async (req, res) => {
-    if (!featureFlags.apiKeysTable) {
-        return res.status(503).json({ message: "Migration external_integrations non appliquée." });
-    }
-    try {
-        const [rows] = await pool.query(
-            `SELECT ak.id, ak.key_prefix, ak.partner_name, ak.label, ak.scopes,
-                    ak.f_sysdoctor, ak.datetime_insert, ak.last_used_at, ak.expires_at, ak.revoked_at,
-                    CONCAT(d.first_name, ' ', d.last_name) AS doctor_name
-               FROM api_keys ak
-               LEFT JOIN doctors d ON d.id = ak.f_sysdoctor
-              ORDER BY ak.revoked_at IS NOT NULL, ak.datetime_insert DESC`
-        );
-        res.json(rows);
-    } catch (err) {
-        console.error("Erreur liste API keys :", err);
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-app.post('/api/admin/api-keys', authenticateToken, isAdmin,
-    audit('create_api_key', 'api_key'),
-    valider(schemasIntegration.apiKeyCreate),
-    async (req, res) => {
-        if (!featureFlags.apiKeysTable) {
-            return res.status(503).json({ message: "Migration external_integrations non appliquée." });
-        }
-        const { f_sysdoctor, partner_name, label, scopes, expires_at } = req.body;
-        try {
-            // Vérifie que le docteur existe
-            const [docRows] = await pool.query('SELECT id FROM doctors WHERE id = ?', [f_sysdoctor]);
-            if (docRows.length === 0) {
-                return res.status(400).json({ message: "Docteur introuvable." });
-            }
-
-            const cle = genererApiKey();
-            const scopesFinal = scopes || 'patients:write,implants:write,documents:write,passport:read';
-            const expiresAtVal = expires_at && expires_at.trim() ? expires_at : null;
-
-            const [result] = await pool.query(
-                `INSERT INTO api_keys
-                    (key_prefix, key_hash, f_sysdoctor, partner_name, label, scopes,
-                     created_by_user, datetime_insert, expires_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)`,
-                [cle.prefix, cle.hash, f_sysdoctor, partner_name, label || null, scopesFinal,
-                 req.user.id, expiresAtVal]
-            );
-            req.auditTargetId = result.insertId;
-
-            // 🚨 La clé brute n'est renvoyée QU'UNE SEULE FOIS — l'admin doit la copier maintenant.
-            res.status(201).json({
-                id: result.insertId,
-                key_prefix: cle.prefix,
-                api_key: cle.full,
-                message: "⚠️ Copiez cette clé immédiatement — elle ne sera plus jamais affichée.",
-            });
-        } catch (err) {
-            console.error("Erreur création API key :", err);
-            res.status(500).json({ message: "Erreur serveur." });
-        }
-    }
-);
-
-app.delete('/api/admin/api-keys/:id', authenticateToken, isAdmin,
-    audit('revoke_api_key', 'api_key', req => req.params.id),
-    async (req, res) => {
-        if (!featureFlags.apiKeysTable) {
-            return res.status(503).json({ message: "Migration external_integrations non appliquée." });
-        }
-        try {
-            const id = parseInt(req.params.id, 10);
-            if (!Number.isFinite(id)) return res.status(400).json({ message: "Identifiant invalide." });
-            const [result] = await pool.query(
-                `UPDATE api_keys SET revoked_at = NOW(), revoked_by_user = ?
-                  WHERE id = ? AND revoked_at IS NULL`,
-                [req.user.id, id]
-            );
-            if (result.affectedRows === 0) {
-                return res.status(404).json({ message: "Clé introuvable ou déjà révoquée." });
-            }
-            res.json({ message: "Clé révoquée." });
-        } catch (err) {
-            console.error("Erreur révocation API key :", err);
-            res.status(500).json({ message: "Erreur serveur." });
-        }
-    }
-);
-
-// --- PARTENAIRE WeClever : endpoints d'écriture / lecture ---
-
-// 📥 POST /api/integrations/weclever/patients
-//    Upsert d'un patient. Idempotent via external_id.
-//    Rejet 409 si l'email existe déjà sous un autre external_id.
-app.post('/api/integrations/weclever/patients', authApiKey, valider(schemasIntegration.patientUpsert), async (req, res) => {
-    if (!featureFlags.externalIdMapping) {
-        return res.status(503).json({ message: "Migration external_integrations non appliquée." });
-    }
-    const { external_id, civility, first_name, last_name, email, date_birth, country, phone } = req.body;
-    const { partner_name, f_sysdoctor } = req.partner;
-
-    try {
-        // 1. Cherche un patient existant par external_id (idempotent)
-        const [existantParExt] = await pool.query(
-            `SELECT id, consent_share_with_partners
-               FROM patients
-              WHERE external_source = ? AND external_id = ?
-              LIMIT 1`,
-            [partner_name, external_id]
-        );
-
-        if (existantParExt.length > 0) {
-            // UPDATE
-            const patient = existantParExt[0];
-            await pool.query(
-                `UPDATE patients
-                    SET civility = ?, first_name = ?, last_name = ?, email = ?,
-                        date_birth = ?, phone = ?,
-                        datetime_update = NOW(), f_user_update = ?
-                  WHERE id = ?`,
-                [civility ? parseInt(civility, 10) || 1 : 1, first_name, last_name, email,
-                 date_birth || null, phone || null, 1, patient.id]
-            );
-            // Garantit que le lien cabinet ↔ patient existe
-            await pool.query(
-                `INSERT IGNORE INTO patient_allx_doctor
-                    (f_syspatient, f_sysdoctor, datetime_insert, f_user_insert, datetime_update, f_user_update)
-                 VALUES (?, ?, NOW(), ?, NOW(), ?)`,
-                [patient.id, f_sysdoctor, 1, 1]
-            );
-            return res.json({
-                mip_id: patient.id,
-                external_id,
-                status: 'updated',
-                consent_given: patient.consent_share_with_partners === 1,
-            });
-        }
-
-        // 2. Cherche un patient par email — si existe avec autre external_id → 409
-        const [existantParEmail] = await pool.query(
-            `SELECT id, external_source, external_id FROM patients WHERE email = ? LIMIT 1`,
-            [email]
-        );
-        if (existantParEmail.length > 0) {
-            const conflit = existantParEmail[0];
-            return res.status(409).json({
-                message: "Un patient avec cet email existe déjà côté MIP avec un autre identifiant.",
-                conflict: {
-                    mip_id: conflit.id,
-                    existing_source: conflit.external_source,
-                    existing_external_id: conflit.external_id,
-                },
-            });
-        }
-
-        // 3. CREATE
-        const tokenConsentement = genererTokenConsentement();
-        const tokenHash = crypto.createHash('sha256').update(tokenConsentement).digest('hex');
-
-        const requete = featureFlags.patientActivationCode
-            ? `INSERT INTO patients (external_source, external_id, first_name, last_name, email,
-                  activation_code, civility, phone, date_birth,
-                  consent_token_hash, datetime_insert, f_user_insert, datetime_update, f_user_update)
-               VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`
-            : `INSERT INTO patients (external_source, external_id, first_name, last_name, email,
-                  civility, phone, date_birth,
-                  consent_token_hash, datetime_insert, f_user_insert, datetime_update, f_user_update)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`;
-        const valeurs = [
-            partner_name, external_id, first_name, last_name, email,
-            civility ? parseInt(civility, 10) || 1 : 1, phone || null, date_birth || null,
-            tokenHash, 1, 1,
-        ];
-        const [result] = await pool.query(requete, valeurs);
-        const newPatientId = result.insertId;
-
-        // Lien cabinet ↔ patient
-        await pool.query(
-            `INSERT INTO patient_allx_doctor
-                (f_syspatient, f_sysdoctor, datetime_insert, f_user_insert, datetime_update, f_user_update)
-             VALUES (?, ?, NOW(), ?, NOW(), ?)`,
-            [newPatientId, f_sysdoctor, 1, 1]
-        );
-
-        // Envoi de l'email de consentement (non bloquant)
-        const url = urlConsentement(tokenConsentement);
-        envoyerEmail({
-            to: email,
-            subject: "Votre passeport implantaire — confirmation requise",
-            html: `
-                <p>Bonjour ${escapeHtml(first_name)} ${escapeHtml(last_name)},</p>
-                <p>Votre cabinet dentaire utilise <strong>My Implant Passport</strong> pour assurer
-                   la traçabilité de vos implants. Pour activer votre passeport implantaire numérique,
-                   merci de confirmer votre consentement au partage des données médicales liées
-                   aux dispositifs implantaires.</p>
-                <p style="text-align: center; margin: 24px 0;">
-                    <a href="${escapeHtml(url)}"
-                       style="display: inline-block; padding: 12px 24px; background: #2f6d59;
-                              color: white; text-decoration: none; border-radius: 8px;
-                              font-weight: 600;">
-                        Je confirme mon consentement
-                    </a>
-                </p>
-                <p style="font-size: 12px; color: #666;">
-                    Vous pouvez révoquer ce consentement à tout moment en contactant votre praticien.
-                </p>
-            `,
-        });
-
-        res.status(201).json({
-            mip_id: newPatientId,
-            external_id,
-            status: 'created',
-            consent_given: false,
-            consent_email_sent: true,
-        });
-    } catch (err) {
-        console.error("Erreur upsert patient WeClever :", err);
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-// 📤 GET /api/integrations/weclever/patients/:external_id
-app.get('/api/integrations/weclever/patients/:external_id', authApiKey, async (req, res) => {
-    if (!featureFlags.externalIdMapping) {
-        return res.status(503).json({ message: "Migration non appliquée." });
-    }
-    const { partner_name, f_sysdoctor } = req.partner;
-    try {
-        const [rows] = await pool.query(
-            `SELECT p.id AS mip_id, p.external_id, p.civility, p.first_name, p.last_name,
-                    p.email, p.phone, p.date_birth,
-                    p.consent_share_with_partners AS consent_given, p.consent_datetime
-               FROM patients p
-               JOIN patient_allx_doctor pad ON pad.f_syspatient = p.id
-              WHERE p.external_source = ? AND p.external_id = ? AND pad.f_sysdoctor = ?
-              LIMIT 1`,
-            [partner_name, req.params.external_id, f_sysdoctor]
-        );
-        if (rows.length === 0) return res.status(404).json({ message: "Patient introuvable." });
-        res.json(rows[0]);
-    } catch (err) {
-        console.error("Erreur GET patient WeClever :", err);
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-// 📥 POST /api/integrations/weclever/implants — créer un pré-acte implantaire
-app.post('/api/integrations/weclever/implants', authApiKey, valider(schemasIntegration.implantCreate), async (req, res) => {
-    if (!featureFlags.externalIdMapping || !featureFlags.implantNullableLot) {
-        return res.status(503).json({ message: "Migration external_integrations non appliquée." });
-    }
-    const { external_id, patient_external_id, date_treatment, tooth_palmer_number,
-            comment, batch_number, expiry_date, implant_reference } = req.body;
-    const { partner_name, f_sysdoctor } = req.partner;
-
-    try {
-        // Vérifie que le patient cible existe et est rattaché au cabinet
-        const [patientRows] = await pool.query(
-            `SELECT p.id FROM patients p
-              JOIN patient_allx_doctor pad ON pad.f_syspatient = p.id
-              WHERE p.external_source = ? AND p.external_id = ? AND pad.f_sysdoctor = ?
-              LIMIT 1`,
-            [partner_name, patient_external_id, f_sysdoctor]
-        );
-        if (patientRows.length === 0) {
-            return res.status(404).json({ message: "Patient cible introuvable ou non rattaché à ce cabinet." });
-        }
-        const patientId = patientRows[0].id;
-
-        // Vérifie idempotence (même external_id pour cette acte ?)
-        const [existant] = await pool.query(
-            `SELECT id FROM patient_allx_implant WHERE external_source = ? AND external_id = ? LIMIT 1`,
-            [partner_name, external_id]
-        );
-        if (existant.length > 0) {
-            return res.json({ mip_id: existant[0].id, status: 'already_exists' });
-        }
-
-        // Si référence implant fournie, essaie de la matcher dans le catalogue MIP
-        let fSysimplant = null;
-        if (implant_reference) {
-            const [implantMatch] = await pool.query(
-                `SELECT id FROM implants WHERE reference = ? OR EAN14 = ? LIMIT 1`,
-                [implant_reference, implant_reference]
-            );
-            if (implantMatch.length > 0) fSysimplant = implantMatch[0].id;
-        }
-
-        // Lot/péremption : si absent, placeholder "À COMPLÉTER" + NULL
-        const batchFinal = batch_number || 'À COMPLÉTER';
-        const expiryFinal = expiry_date || null;
-        const toothNum = parseInt(tooth_palmer_number, 10) || 0;
-
-        const [result] = await pool.query(
-            `INSERT INTO patient_allx_implant
-                (external_source, external_id,
-                 f_syspatient, f_sysimplant, batch_number, expiry_date, f_sysdoctor,
-                 tooth_palmer_number, date_treatment, comment,
-                 f_user_insert, datetime_insert, f_user_update, datetime_update)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW())`,
-            [partner_name, external_id,
-             patientId, fSysimplant, batchFinal, expiryFinal, f_sysdoctor,
-             toothNum, date_treatment, comment || null,
-             1, 1]
-        );
-
-        res.status(201).json({
-            mip_id: result.insertId,
-            external_id,
-            status: 'created',
-            incomplete: !batch_number || !expiry_date,
-        });
-    } catch (err) {
-        console.error("Erreur création pré-acte WeClever :", err);
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-// 📤 GET /api/integrations/weclever/patients/:external_id/implants
-app.get('/api/integrations/weclever/patients/:external_id/implants', authApiKey, async (req, res) => {
-    if (!featureFlags.externalIdMapping) {
-        return res.status(503).json({ message: "Migration non appliquée." });
-    }
-    const { partner_name, f_sysdoctor } = req.partner;
-    try {
-        const [rows] = await pool.query(
-            `SELECT pi.external_id, pi.date_treatment, pi.tooth_palmer_number,
-                    pi.batch_number, pi.expiry_date, pi.comment, pi.b_failureswitch,
-                    i.reference AS implant_reference, i.summary AS implant_description,
-                    i.EAN14, sup.summary AS fabricant
-               FROM patient_allx_implant pi
-               JOIN patients p ON p.id = pi.f_syspatient
-               LEFT JOIN implants i ON i.id = pi.f_sysimplant
-               LEFT JOIN suppliers sup ON sup.id = i.f_supplier
-              WHERE p.external_source = ? AND p.external_id = ? AND pi.f_sysdoctor = ?
-              ORDER BY pi.date_treatment DESC`,
-            [partner_name, req.params.external_id, f_sysdoctor]
-        );
-        res.json(rows);
-    } catch (err) {
-        console.error("Erreur GET implants WeClever :", err);
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-// 📄 GET /api/integrations/weclever/patients/:external_id/passport — PDF binaire
-app.get('/api/integrations/weclever/patients/:external_id/passport', authApiKey, async (req, res) => {
-    if (!featureFlags.externalIdMapping || !featureFlags.patientConsent) {
-        return res.status(503).json({ message: "Migration non appliquée." });
-    }
-    const { partner_name, f_sysdoctor } = req.partner;
-    try {
-        const [rows] = await pool.query(
-            `SELECT p.id, p.consent_share_with_partners
-               FROM patients p
-               JOIN patient_allx_doctor pad ON pad.f_syspatient = p.id
-              WHERE p.external_source = ? AND p.external_id = ? AND pad.f_sysdoctor = ?
-              LIMIT 1`,
-            [partner_name, req.params.external_id, f_sysdoctor]
-        );
-        if (rows.length === 0) return res.status(404).json({ message: "Patient introuvable." });
-        if (rows[0].consent_share_with_partners !== 1) {
-            return res.status(403).json({
-                message: "Le patient n'a pas confirmé son consentement au partage des données.",
-                consent_given: false,
-            });
-        }
-
-        const buffer = await genererPasseport(pool, rows[0].id);
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="passeport-${req.params.external_id}.pdf"`);
-        res.send(buffer);
-    } catch (err) {
-        console.error("Erreur génération passeport WeClever :", err);
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-// 📥 POST /api/integrations/weclever/documents — upload d'un document tiers (multipart)
-app.post('/api/integrations/weclever/documents', authApiKey, upload.single('fichier'), async (req, res) => {
-    if (!featureFlags.externalIdMapping || !featureFlags.patientDocuments) {
-        return res.status(503).json({ message: "Migration non appliquée." });
-    }
-    if (!req.file) return res.status(400).json({ message: "Fichier manquant (champ 'fichier')." });
-
-    const { patient_external_id, external_id, type_document, comment } = req.body;
-    const { partner_name, f_sysdoctor } = req.partner;
-
-    if (!patient_external_id || !external_id || !type_document) {
-        // Nettoie le fichier orphelin
-        try { fs.unlinkSync(req.file.path); } catch {}
-        return res.status(400).json({ message: "Champs requis : patient_external_id, external_id, type_document." });
-    }
-
-    try {
-        const [patientRows] = await pool.query(
-            `SELECT p.id FROM patients p
-              JOIN patient_allx_doctor pad ON pad.f_syspatient = p.id
-              WHERE p.external_source = ? AND p.external_id = ? AND pad.f_sysdoctor = ?
-              LIMIT 1`,
-            [partner_name, patient_external_id, f_sysdoctor]
-        );
-        if (patientRows.length === 0) {
-            try { fs.unlinkSync(req.file.path); } catch {}
-            return res.status(404).json({ message: "Patient introuvable." });
-        }
-        const patientId = patientRows[0].id;
-
-        // Idempotence
-        const [dejaPresent] = await pool.query(
-            `SELECT id FROM patient_documents WHERE external_source = ? AND external_id = ? LIMIT 1`,
-            [partner_name, external_id]
-        );
-        if (dejaPresent.length > 0) {
-            try { fs.unlinkSync(req.file.path); } catch {}
-            return res.json({ mip_id: dejaPresent[0].id, status: 'already_exists' });
-        }
-
-        const url = `/uploads/${req.file.filename}`;
-        const [result] = await pool.query(
-            `INSERT INTO patient_documents
-                (external_source, external_id, f_syspatient, f_sysdoctor,
-                 type_document, attached_doc_url, comment,
-                 f_user_insert, datetime_insert)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
-            [partner_name, external_id, patientId, f_sysdoctor,
-             type_document.slice(0, 100), url, (comment || '').slice(0, 200), 1]
-        );
-
-        res.status(201).json({ mip_id: result.insertId, external_id, status: 'created' });
-    } catch (err) {
-        console.error("Erreur upload document WeClever :", err);
-        try { fs.unlinkSync(req.file.path); } catch {}
-        res.status(500).json({ message: "Erreur serveur." });
-    }
-});
-
-// ✅ Endpoint de confirmation du consentement patient (lien magique reçu par email)
-app.get('/api/consent/confirm', async (req, res) => {
-    if (!featureFlags.patientConsent) {
-        return res.status(503).send("<h1>Service indisponible</h1>");
-    }
-    const token = (req.query.token || '').toString();
-    if (!token) return res.status(400).send("<h1>Lien invalide</h1>");
-
-    try {
-        const hash = crypto.createHash('sha256').update(token).digest('hex');
-        const [result] = await pool.query(
-            `UPDATE patients
-                SET consent_share_with_partners = 1, consent_datetime = NOW(), consent_token_hash = NULL
-              WHERE consent_token_hash = ?`,
-            [hash]
-        );
-        if (result.affectedRows === 0) {
-            return res.status(404).send(`
-                <html><body style="font-family: sans-serif; max-width: 600px; margin: 60px auto; text-align: center;">
-                    <h1>Lien invalide ou déjà utilisé</h1>
-                    <p>Ce lien de consentement n'est plus valide. Contactez votre praticien.</p>
-                </body></html>
-            `);
-        }
-        res.send(`
-            <html><body style="font-family: sans-serif; max-width: 600px; margin: 60px auto; text-align: center;">
-                <h1 style="color: #2f6d59;">✓ Consentement enregistré</h1>
-                <p>Merci. Votre passeport implantaire est désormais disponible auprès de votre praticien.</p>
-            </body></html>
-        `);
-    } catch (err) {
-        console.error("Erreur confirmation consentement :", err);
-        res.status(500).send("<h1>Erreur serveur</h1>");
-    }
-});
 
 // 🏥 Healthcheck — utilisé par le load balancer / monitoring HDS.
 //    Renvoie 200 si la DB répond, 503 sinon. Détails utiles pour le debug
@@ -3646,6 +3088,25 @@ app.get('/api/health', async (req, res) => {
     };
     res.status(dbOk ? 200 : 503).json(payload);
 });
+
+// 🖥️ Serveur unifié : sert le frontend buildé (SPA) sur le même port que l'API.
+//    Objectif : faire tourner toute la plateforme avec un seul process Node
+//    (`node server.js`), sans serveur Vite séparé. Le bloc s'active dès que
+//    frontend/dist existe (après `npm run build`). En développement pur (sans
+//    build), il reste inactif et on utilise `npm run dev` (Vite + hot reload).
+//    ⚠️ Doit être déclaré APRÈS toutes les routes /api et /uploads.
+const cheminFrontend = path.join(__dirname, '..', 'frontend', 'dist');
+if (fs.existsSync(cheminFrontend)) {
+    app.use(express.static(cheminFrontend));
+    // Fallback SPA : toute requête GET hors /api et /uploads renvoie index.html
+    //    (le routing applicatif est géré côté React Router).
+    app.use((req, res, next) => {
+        if (req.method !== 'GET') return next();
+        if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
+        res.sendFile(path.join(cheminFrontend, 'index.html'));
+    });
+    console.log('🖥️  Frontend buildé servi depuis frontend/dist (serveur unifié)');
+}
 
 // 🛡️ Error handler global — masque les stack traces en prod, log côté serveur uniquement.
 //    Attention : doit être déclaré APRÈS toutes les routes pour intercepter leurs erreurs.
@@ -3680,4 +3141,7 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
     console.log(`🚀 Serveur démarré sur le port ${PORT} (env: ${IS_PRODUCTION ? 'production' : 'développement'})`);
+    if (fs.existsSync(cheminFrontend)) {
+        console.log(`🌐 Plateforme accessible sur http://localhost:${PORT} (API + interface, serveur unifié)`);
+    }
 });

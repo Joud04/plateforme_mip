@@ -35,5 +35,15 @@ dist-ssr
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+# Artefacts de test navigateur (Playwright MCP)
+.playwright-mcp/
+
+# Python — caches
+__pycache__/
+*.pyc
+
+# Build du frontend servi par le serveur unifié
+frontend/dist/
+
 # Tesseract OCR — pack de langues téléchargé localement (~28 Mo)
 backend/tessdata/*.traineddata
