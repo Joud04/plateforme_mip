@@ -11,14 +11,18 @@ from __future__ import annotations
 import sys
 import os
 import json
+import shutil
 import tempfile
 import subprocess
 from pathlib import Path
 
 SCRIPT = Path(__file__).parent / "verify_document.py"
 PYTHON = sys.executable
-TESSDATA = r"C:\Users\User\OneDrive\Desktop\plateforme\backend\tessdata"
-TESS_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+# 🔤 Tesseract cross-plateforme : binaire système (Linux/conteneur via PATH) sinon
+#    chemin Windows explicite. tessdata : fourni par les paquets apt sous Linux
+#    (pas de prefix nécessaire), dossier local sous Windows.
+TESS_CMD = os.environ.get("TESSERACT_CMD") or shutil.which("tesseract") or r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+TESSDATA = os.environ.get("TESSDATA_PREFIX") or r"C:\Users\User\OneDrive\Desktop\plateforme\backend\tessdata"
 
 ANSI_OK = "\033[92m"
 ANSI_KO = "\033[91m"
@@ -40,8 +44,12 @@ def run_script(file_path: str, **expected) -> dict:
     for k, v in expected.items():
         args.extend([f"--expected-{k.replace('_', '-')}", str(v)])
     env = os.environ.copy()
-    env["TESSERACT_CMD"] = TESS_CMD
-    env["TESSDATA_PREFIX"] = TESSDATA
+    # On ne pousse ces variables que si les chemins existent réellement (sinon on
+    # laisse pytesseract trouver le binaire via le PATH et tessdata par défaut).
+    if TESS_CMD and os.path.exists(TESS_CMD):
+        env["TESSERACT_CMD"] = TESS_CMD
+    if TESSDATA and os.path.isdir(TESSDATA):
+        env["TESSDATA_PREFIX"] = TESSDATA
     env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.run(args, capture_output=True, text=True, env=env, timeout=60, encoding="utf-8")
     out = proc.stdout.strip().split("\n")[-1]
@@ -145,6 +153,25 @@ def test_build_status():
     return ok
 
 
+def _police(taille):
+    """Charge une vraie police TrueType pour que Tesseract puisse lire l'image générée.
+    La police bitmap par défaut de PIL est illisible par l'OCR : on essaie plusieurs
+    polices courantes (Arial, DejaVu, Liberation) selon l'OS, avec repli bitmap."""
+    from PIL import ImageFont
+    for chemin in (
+        "arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "DejaVuSans.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+    ):
+        try:
+            return ImageFont.truetype(chemin, taille)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
 def test_full_pipeline_image():
     """Régression : pipeline complet sur une image PNG générée propre."""
     print("\n=== REGRESSION pipeline complet (PNG net) ===")
@@ -162,8 +189,7 @@ def test_full_pipeline_image():
     try:
         img = Image.new("RGB", (700, 280), "white")
         d = ImageDraw.Draw(img)
-        try: font = ImageFont.truetype("arial.ttf", 22)
-        except Exception: font = ImageFont.load_default()
+        font = _police(22)
         for i, line in enumerate(["Fiche de pose", "N de lot : 2026-009",
                                   "Reference : MF7-06420", "Peremption : 31/12/2027",
                                   "Dent : 14"]):
@@ -200,8 +226,7 @@ def test_phase2_photo_degradee():
     try:
         img = Image.new("RGB", (400, 250), (245, 243, 235))
         d = ImageDraw.Draw(img)
-        try: font = ImageFont.truetype("arial.ttf", 14)
-        except Exception: font = ImageFont.load_default()
+        font = _police(14)
         for i, line in enumerate(["Fiche pose dentaire",
                                   "N de lot : LOT-PHOTO-789",
                                   "Reference : XYZ-12345",
@@ -242,8 +267,7 @@ def test_phase3_rotation():
     # Image avec beaucoup de texte (OSD a besoin d'un minimum pour détecter)
     img = Image.new("RGB", (1000, 700), "white")
     d = ImageDraw.Draw(img)
-    try: font = ImageFont.truetype("arial.ttf", 28)
-    except Exception: font = ImageFont.load_default()
+    font = _police(28)
     lignes = [
         "FICHE DE POSE DENTAIRE",
         "Patient: Jean Dupont",

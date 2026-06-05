@@ -100,7 +100,7 @@ const schemas = {
         remember_me: z.boolean().optional(),
     }),
     register: z.object({
-        username: z.string().min(2, "Nom : 2 caractères minimum").max(80),
+        username: z.string().min(2, "Nom : 2 caractères minimum").max(25, "Nom d'utilisateur : 25 caractères maximum"),
         email: z.string().email("Email invalide").max(120),
         password: motDePasseSchema,
         role: z.enum(['patient', 'docteur'], { message: "Rôle invalide" }),
@@ -116,7 +116,7 @@ const schemas = {
     //    sont optionnels — l'endpoint n'update que ceux fournis. Les contraintes
     //    métiers (mot de passe fort, vérif ancien mot de passe) sont gérées en plus.
     profileUpdate: z.object({
-        username: z.string().min(2).max(80).optional(),
+        username: z.string().min(2).max(25, "Nom d'utilisateur : 25 caractères maximum").optional(),
         email: z.string().email().max(120).optional(),
         password: z.string().max(200).optional(),
         currentPassword: z.string().max(200).optional(),
@@ -135,7 +135,7 @@ const schemas = {
     //    afin que les validations côté frontend (validators.js) restent alignées.
     registerWithMandate: z.object({
         // Compte
-        username: z.string().min(2, "Nom : 2 caractères minimum").max(80),
+        username: z.string().min(2, "Nom : 2 caractères minimum").max(25, "Nom d'utilisateur : 25 caractères maximum"),
         email: z.string().email("Email invalide").max(120),
         password: motDePasseSchema,
         civility: z.union([z.string(), z.number()]).optional().nullable(),
@@ -157,7 +157,7 @@ const schemas = {
     resetPassword: z.object({ token: z.string().min(10).max(2000), newPassword: motDePasseSchema }),
     invitationConsume: z.object({
         token: z.string().min(32).max(200),
-        username: z.string().min(2).max(80),
+        username: z.string().min(2).max(25, "Nom d'utilisateur : 25 caractères maximum"),
         password: motDePasseSchema,
         // ✅ RGPD — consentement obligatoire pour l'activation patient
         consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),

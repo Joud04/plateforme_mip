@@ -59,7 +59,7 @@ before(async () => {
     S.docEmail = `doc.${uniq}@test.local`;
     const rd = await api('POST', '/api/register-with-mandate', {
         body: {
-            username: `Dr Func ${uniq}`, email: S.docEmail, password: 'DocPass2026!',
+            username: `Dr ${uniq.slice(-6)}`, email: S.docEmail, password: 'DocPass2026!',
             role: 'docteur', civility: 1, medical_assoc_number: `RPPS${uniq}`.slice(0, 15), f_country: 1,
             consent_cgu: true, plan: 'solo_s', holder_name: 'Func Doctor',
             iban: 'FR1420041010050500013M02606', bic: 'PCHQFRPP',
@@ -96,7 +96,7 @@ before(async () => {
     // 7. Patient active son compte via le lien magique puis se connecte
     if (cp.json.invitation_url) {
         const tokenBrut = new URL(cp.json.invitation_url).searchParams.get('token');
-        const consume = await api('POST', '/api/invitation/consume', { body: { token: tokenBrut, username: `patient_${uniq}`, password: 'PatPass2026!', consent_cgu: true } });
+        const consume = await api('POST', '/api/invitation/consume', { body: { token: tokenBrut, username: `pat${uniq.slice(-6)}`, password: 'PatPass2026!', consent_cgu: true } });
         assert.equal(consume.status, 201, 'activation patient doit réussir');
         const lp = await api('POST', '/api/login', { body: { email: S.patientEmail, password: 'PatPass2026!' } });
         assert.equal(lp.status, 200, 'login patient doit réussir');
@@ -404,9 +404,14 @@ test('GET /api/user/profile → 200', siServeur(async () => {
 }));
 
 test('PUT /api/user/profile → 200', siServeur(async () => {
-    // username court (la colonne users.username est limitée ; cf. GAP validation longueur)
+    // username court (la colonne users.username est limitée à 25)
     const r = await api('PUT', '/api/user/profile', { token: S.docToken, body: { username: `Dr${uniq}`.slice(0, 18) } });
     assert.ok([200, 204, 400].includes(r.status), `profile status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+test('PUT /api/user/profile username trop long → 400 (pas 500)', siServeur(async () => {
+    const r = await api('PUT', '/api/user/profile', { token: S.docToken, body: { username: 'X'.repeat(40) } });
+    assert.equal(r.status, 400, `attendu 400 (validation), reçu ${r.status} ${JSON.stringify(r.json)}`);
 }));
 
 // ───────────────────────── NETTOYAGE ─────────────────────────

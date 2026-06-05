@@ -10,7 +10,7 @@ Vue d'ensemble des tests automatisés et comment les lancer.
 | Unit backend (IBAN/BIC) | node:test | `backend/tests/validation.test.mjs` | **12 / 12** ✅ |
 | Fonctionnel API (56 endpoints) | node:test | `backend/tests/functional.test.mjs` | **56 / 57** ✅ (1 skip conditionnel) |
 | Fonctionnel API (legacy, :5000) | node:test | `backend/tests/api.test.mjs` | contre le serveur natif |
-| OCR Python | script | `backend/scripts/test_verify_document.py` | **5 / 8 suites** (3 limitées par les fixtures image) |
+| OCR Python | script | `backend/scripts/test_verify_document.py` | **8 / 8 suites** ✅ |
 | E2E navigateur | Playwright | parcours admin/auth/navigation | 0 erreur console ✅ |
 
 ## Lancer les tests
@@ -51,9 +51,10 @@ docker compose exec api /opt/venv/bin/python3 scripts/test_verify_document.py
 
 ## Notes
 
-- **OCR — 3/8 suites** dépendent de la précision de Tesseract sur des **images de test
-  synthétiques** (police bitmap PIL). Ce sont des limites de fixtures, pas des bugs : le
-  pipeline réel fonctionne (extraction PDF exacte via pdfplumber ; OCR `ocr_tesseract` OK ;
-  matching tolérant Levenshtein via rapidfuzz ; pré-traitement opencv).
+- **OCR — 8/8 suites** : le test est cross-plateforme (binaire Tesseract via le PATH sous
+  Linux/conteneur, chemins Windows seulement s'ils existent) et génère ses images avec une
+  vraie police TrueType (DejaVu dans l'image, fallback Arial sous Windows). Couvre :
+  extraction PDF/texte, OCR `ocr_tesseract`, pré-traitement opencv (photo dégradée, rotation
+  OSD) et matching tolérant Levenshtein (rapidfuzz).
 - La suite fonctionnelle couvre les **56 endpoints** : auth, rôles (admin/docteur/patient),
   validation, CRUD, cloisonnement des données par rôle.
