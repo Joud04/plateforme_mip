@@ -15,6 +15,11 @@ dist-ssr
 .env.local
 .env.development
 .env.production
+# Secrets de la stack Docker (gabarit : backend/.env.docker.example)
+.env.docker*
+backend/.env.docker*
+frontend/.env.docker*
+!backend/.env.docker.example
 
 .vscode/*
 !.vscode/extensions.json
@@ -44,6 +49,9 @@ __pycache__/
 
 # Build du frontend servi par le serveur unifié
 frontend/dist/
+
+# Service Windows (node-windows) — artefacts machine-spécifiques (exe, logs, wrapper)
+backend/daemon/
 
 # Tesseract OCR — pack de langues téléchargé localement (~28 Mo)
 backend/tessdata/*.traineddata

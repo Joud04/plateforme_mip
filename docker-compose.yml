@@ -1,0 +1,59 @@
+# 🐳 Stack MIP — mode "MySQL conteneur" (recommandé, 100% isolé).
+#    Lancement : docker compose up --build
+#    App accessible sur http://localhost:8080
+#
+#    Pré-requis : copier backend/.env.docker.example -> backend/.env.docker
+#    (les valeurs par défaut de ce compose correspondent à celles du .env.docker.example).
+
+services:
+  # --- Base de données MySQL (données persistées dans le volume db_data) ---
+  db:
+    image: mysql:8
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpwd}
+      MYSQL_DATABASE: ${DB_NAME:-mip}
+      MYSQL_USER: ${DB_USER:-mip}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-mippwd}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${DB_ROOT_PASSWORD:-rootpwd}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Décommenter pour accéder à MySQL depuis l'hôte (ex. DBeaver) :
+    # ports:
+    #   - "3307:3306"
+
+  # --- API Node (Express + OCR). Applique les migrations au démarrage. ---
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - backend/.env.docker
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      NODE_ENV: development        # cookie non-secure → login OK en HTTP local
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads_data:/app/uploads
+    # Décommenter pour taper l'API directement (debug) : http://localhost:5000
+    # ports:
+    #   - "5000:5000"
+
+  # --- Frontend nginx : sert le SPA + reverse-proxy /api et /uploads vers api ---
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  db_data:
+  uploads_data:

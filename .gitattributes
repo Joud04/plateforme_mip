@@ -1,0 +1,7 @@
+# Forcer les fins de ligne LF pour les fichiers exécutés dans des conteneurs Linux.
+# Évite qu'autocrlf (Windows) casse le shebang/scripts dans l'image Docker.
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+nginx.conf  text eol=lf

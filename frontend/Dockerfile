@@ -1,20 +1,23 @@
-# 🐳 Frontend MIP — build statique servi par nginx
-# Déploiement alternatif : Cloudflare Pages / Vercel / Netlify (juste `npm run build` et upload du dossier dist/)
+# 🐳 Frontend MIP — image production (nginx)
+# Stage 1 : build du bundle Vite. Stage 2 : nginx sert le statique + reverse-proxy /api.
 
 # --- Stage 1 : build Vite ---
-FROM node:24-alpine AS builder
+FROM node:24-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-ARG VITE_API_URL
+# En build prod, import.meta.env.DEV=false → API_URL='' (same-origin) ;
+# c'est nginx qui proxifie /api vers le backend (cf. frontend/src/lib/api.js).
+# VITE_API_URL surchargeable si l'API est sur un autre domaine (laisser vide par défaut).
+ARG VITE_API_URL=
 ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # --- Stage 2 : nginx ---
-FROM nginx:1.27-alpine
-COPY --from=builder /app/dist /usr/share/nginx/html
-# SPA routing : toutes les URL inconnues redirigent vers index.html
-RUN echo 'server { listen 80; root /usr/share/nginx/html; index index.html; location / { try_files $uri /index.html; } }' > /etc/nginx/conf.d/default.conf
+FROM nginx:alpine
+# Config : SPA fallback + reverse-proxy /api et /uploads vers le service "api".
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://localhost/ > /dev/null || exit 1

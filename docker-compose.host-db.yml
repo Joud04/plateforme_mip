@@ -1,0 +1,38 @@
+# 🐳 Stack MIP — mode "MySQL natif du host" (utilise tes VRAIES données Windows).
+#    L'API se connecte au MySQL installé sur ta machine via host.docker.internal.
+#    Pas de service db ici (on réutilise le MySQL natif).
+#
+#    Lancement : docker compose -f docker-compose.host-db.yml up --build
+#    App accessible sur http://localhost:8080
+#
+#    ⚠️  Pré-requis :
+#      - MySQL natif démarré sur l'hôte, accessible sur le port 3306.
+#      - backend/.env.docker présent (DB_USER / DB_PASSWORD / DB_NAME = ceux de ton MySQL natif).
+#      - L'utilisateur MySQL doit être autorisé depuis une IP non-locale
+#        (ex. créé avec '%' comme hôte) car la connexion vient du conteneur.
+
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - backend/.env.docker.host
+    environment:
+      DB_HOST: host.docker.internal   # MySQL natif de la machine hôte
+      DB_PORT: "3306"
+      NODE_ENV: development
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - uploads_data:/app/uploads
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "8080:80"
+
+volumes:
+  uploads_data:
