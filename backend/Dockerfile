@@ -20,6 +20,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip \
       tesseract-ocr tesseract-ocr-fra tesseract-ocr-eng tesseract-ocr-osd \
+      libglib2.0-0 libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
 # 🐍 venv Python isolé (Debian bookworm = environnement « géré » → interdit pip global)

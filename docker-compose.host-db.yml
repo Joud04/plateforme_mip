@@ -15,6 +15,10 @@ services:
   api:
     build: ./backend
     restart: unless-stopped
+    # 🛡️ Mode host-db : la base est gérée en externe (ton MySQL natif). On NE lance
+    #    donc PAS les migrations automatiquement (on ne modifie pas un schéma qu'on
+    #    ne possède pas). On bypasse l'entrypoint et on démarre directement le serveur.
+    entrypoint: ["node", "server.js"]
     env_file:
       - backend/.env.docker.host
     environment:

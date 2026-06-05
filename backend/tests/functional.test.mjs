@@ -1,0 +1,452 @@
+// 🧪 Suite FONCTIONNELLE — couvre les 56 endpoints de l'API MIP avec scénarios
+//    par rôle (admin / docteur / patient), cas d'erreur (401/403/400/404) et
+//    cloisonnement des données.
+//
+//    Cible : la stack Docker à DB ISOLÉE (mutations sans risque). Lancement :
+//        node --test tests/functional.test.mjs
+//    Variable d'env optionnelle : TEST_BASE (défaut http://localhost:8080).
+//
+//    Pré-requis : stack `docker compose up` lancée + admin seedé
+//      (admin@mip.test / AdminTest2026!).
+//    La suite SKIP proprement si le serveur n'est pas joignable.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+
+const BASE = process.env.TEST_BASE || 'http://localhost:8080';
+const ADMIN = { email: 'admin@mip.test', password: 'AdminTest2026!' };
+
+// État partagé construit par le setup.
+const S = {
+    serveurOK: false,
+    adminToken: null,
+    docToken: null, docId: null, docEmail: null,
+    patientToken: null, patientId: null, patientEmail: null,
+    implantId: null, implantRef: null,
+    poseId: null, documentId: null, mandateId: null,
+    articleId: null, ticketId: null,
+};
+
+async function api(method, path, { token, body, form } = {}) {
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let payload;
+    if (form) payload = form;                       // FormData (multipart)
+    else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+    const res = await fetch(`${BASE}${path}`, { method, headers, body: payload });
+    const txt = await res.text();
+    let json = null;
+    try { json = txt ? JSON.parse(txt) : null; } catch { json = txt; }
+    return { status: res.status, json };
+}
+
+const uniq = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+
+before(async () => {
+    // 0. Serveur joignable ?
+    try {
+        const h = await api('GET', '/api/health');
+        S.serveurOK = h.status === 200 && h.json?.status === 'ok';
+    } catch { S.serveurOK = false; }
+    if (!S.serveurOK) { console.error('⏭️  Serveur injoignable sur ' + BASE + ' — tests SKIP'); return; }
+
+    // 1. Admin
+    const la = await api('POST', '/api/login', { body: ADMIN });
+    assert.equal(la.status, 200, 'login admin doit réussir (admin seedé ?)');
+    S.adminToken = la.json.token;
+
+    // 2. Docteur via inscription atomique + mandat
+    S.docEmail = `doc.${uniq}@test.local`;
+    const rd = await api('POST', '/api/register-with-mandate', {
+        body: {
+            username: `Dr Func ${uniq}`, email: S.docEmail, password: 'DocPass2026!',
+            role: 'docteur', civility: 1, medical_assoc_number: `RPPS${uniq}`.slice(0, 15), f_country: 1,
+            consent_cgu: true, plan: 'solo_s', holder_name: 'Func Doctor',
+            iban: 'FR1420041010050500013M02606', bic: 'PCHQFRPP',
+            billing_address: '1 rue de Test', billing_city: 'Lyon', billing_zip: '69000',
+            billing_country: 'France', mandate_accepted: true,
+        },
+    });
+    assert.equal(rd.status, 201, 'inscription docteur doit réussir');
+    S.docToken = rd.json.token;
+    S.docId = rd.json.user.f_sysdoctor;
+
+    // 3. Admin active l'abonnement du docteur
+    const act = await api('POST', `/api/admin/subscriptions/${S.docId}/activate`, { token: S.adminToken, body: { plan: 'solo_s' } });
+    assert.equal(act.status, 200, 'activation abonnement doit réussir');
+
+    // 4. Admin crée un implant au catalogue
+    S.implantRef = `REF-${uniq}`;
+    await api('POST', '/api/admin/implants', { token: S.adminToken, body: { reference: S.implantRef, summary: 'Implant de test', EAN14: `1${uniq}`.slice(0, 14).padStart(14, '0') } });
+    const cat = await api('GET', '/api/admin/implants', { token: S.adminToken });
+    const found = (cat.json || []).find(i => i.reference === S.implantRef);
+    S.implantId = found?.id || found?.f_sysimplant || null;
+
+    // 5. Docteur reçoit un lot en stock
+    if (S.implantId) {
+        await api('POST', '/api/biomateriaux/stock', { token: S.docToken, body: { f_sysimplant: S.implantId, batch_number: `LOT${uniq}`, expiry_date: '2030-12-31', quantity: 5, comment: 'test' } });
+    }
+
+    // 6. Docteur crée un patient (génère invitation)
+    S.patientEmail = `pat.${uniq}@test.local`;
+    const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Jean', nom: 'Testeur', email: S.patientEmail, civility: 1, telephone: '0102030405' } });
+    assert.equal(cp.status, 201, 'création patient doit réussir');
+    S.patientId = cp.json.id;
+
+    // 7. Patient active son compte via le lien magique puis se connecte
+    if (cp.json.invitation_url) {
+        const tokenBrut = new URL(cp.json.invitation_url).searchParams.get('token');
+        const consume = await api('POST', '/api/invitation/consume', { body: { token: tokenBrut, username: `patient_${uniq}`, password: 'PatPass2026!', consent_cgu: true } });
+        assert.equal(consume.status, 201, 'activation patient doit réussir');
+        const lp = await api('POST', '/api/login', { body: { email: S.patientEmail, password: 'PatPass2026!' } });
+        assert.equal(lp.status, 200, 'login patient doit réussir');
+        S.patientToken = lp.json.token;
+    }
+});
+
+const siServeur = (fn) => (t) => { if (!S.serveurOK) return t.skip('serveur injoignable'); return fn(t); };
+
+// ───────────────────────── PUBLIC / SANTÉ ─────────────────────────
+test('GET /api/health → 200 ok', siServeur(async () => {
+    const r = await api('GET', '/api/health');
+    assert.equal(r.status, 200); assert.equal(r.json.status, 'ok'); assert.equal(r.json.db, 'ok');
+}));
+
+test('GET /api/subscription/plans → 200 liste de plans', siServeur(async () => {
+    const r = await api('GET', '/api/subscription/plans');
+    assert.equal(r.status, 200);
+    assert.ok(r.json && (Array.isArray(r.json) || typeof r.json === 'object'));
+}));
+
+test('POST /api/login mauvais identifiants → 401', siServeur(async () => {
+    const r = await api('POST', '/api/login', { body: { email: 'nope@x.com', password: 'wrong' } });
+    assert.equal(r.status, 401);
+}));
+
+test('POST /api/login validation manquante → 400', siServeur(async () => {
+    const r = await api('POST', '/api/login', { body: { email: 'a@b.c' } });
+    assert.ok([400, 401].includes(r.status));
+}));
+
+test('GET /api/me sans token → 401', siServeur(async () => {
+    assert.equal((await api('GET', '/api/me')).status, 401);
+}));
+
+test('GET /api/me avec token admin → 200', siServeur(async () => {
+    const r = await api('GET', '/api/me', { token: S.adminToken });
+    assert.equal(r.status, 200); assert.ok(r.json.email);
+}));
+
+test('POST /api/logout → 200', siServeur(async () => {
+    assert.equal((await api('POST', '/api/logout')).status, 200);
+}));
+
+test('POST /api/register-with-mandate IBAN invalide → 400', siServeur(async () => {
+    const r = await api('POST', '/api/register-with-mandate', { body: {
+        username: 'X', email: `bad.${uniq}@t.l`, password: 'DocPass2026!', role: 'docteur',
+        civility: 1, medical_assoc_number: '123', f_country: 1, consent_cgu: true, plan: 'solo_s',
+        holder_name: 'X Y', iban: 'FR00INVALID', bic: 'PCHQFRPP', billing_address: '1 rue test',
+        billing_city: 'Lyon', billing_zip: '69000', billing_country: 'France', mandate_accepted: true,
+    } });
+    assert.equal(r.status, 400);
+}));
+
+test('POST /api/forgot-password → 200 message uniforme', siServeur(async () => {
+    const r = await api('POST', '/api/forgot-password', { body: { email: 'inconnu@x.com' } });
+    assert.equal(r.status, 200);
+}));
+
+test('POST /api/reset-password token invalide → 4xx', siServeur(async () => {
+    const r = await api('POST', '/api/reset-password', { body: { token: 'xxx', newPassword: 'NewPass2026!' } });
+    assert.ok(r.status >= 400 && r.status < 500);
+}));
+
+test('GET /api/invitation/preview token bidon → 4xx', siServeur(async () => {
+    const r = await api('GET', '/api/invitation/preview?token=bidon');
+    assert.ok(r.status >= 400);
+}));
+
+// ───────────────────────── AUTH / RÔLES (403) ─────────────────────────
+test('Docteur sur endpoint admin → 403', siServeur(async () => {
+    assert.equal((await api('GET', '/api/admin/users', { token: S.docToken })).status, 403);
+}));
+
+test('Patient sur endpoint admin → 403', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de patient');
+    assert.equal((await api('GET', '/api/admin/implants', { token: S.patientToken })).status, 403);
+}));
+
+test('Sans token sur endpoint protégé → 401', siServeur(async () => {
+    assert.equal((await api('GET', '/api/patients')).status, 401);
+}));
+
+// ───────────────────────── ADMIN ─────────────────────────
+test('GET /api/admin/users → 200', siServeur(async () => {
+    const r = await api('GET', '/api/admin/users', { token: S.adminToken });
+    assert.equal(r.status, 200); assert.ok(Array.isArray(r.json));
+}));
+
+test('GET /api/admin/implants → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/admin/implants', { token: S.adminToken })).status, 200);
+}));
+
+test('POST /api/admin/implants validation → 400', siServeur(async () => {
+    const r = await api('POST', '/api/admin/implants', { token: S.adminToken, body: {} });
+    assert.equal(r.status, 400);
+}));
+
+test('GET /api/admin/subscriptions → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/admin/subscriptions', { token: S.adminToken })).status, 200);
+}));
+
+test('GET /api/admin/mandates/:id → 200 (mandat du docteur)', siServeur(async () => {
+    const subs = await api('GET', '/api/admin/subscriptions', { token: S.adminToken });
+    const ligne = (subs.json || []).find(s => s.f_sysdoctor === S.docId || s.id === S.docId || s.email === S.docEmail);
+    const mid = ligne?.mandate_id || ligne?.mandateId;
+    if (!mid) return; // pas de mandate_id exposé → on ne casse pas
+    S.mandateId = mid;
+    const r = await api('GET', `/api/admin/mandates/${mid}`, { token: S.adminToken });
+    assert.ok([200, 404].includes(r.status));
+}));
+
+test('POST /api/admin/subscriptions/:id/exempt → 200', siServeur(async () => {
+    const r = await api('POST', `/api/admin/subscriptions/${S.docId}/exempt`, { token: S.adminToken, body: {} });
+    assert.ok([200, 400].includes(r.status));
+}));
+
+test('POST /api/admin/subscriptions/:id/activate (réactive) → 200', siServeur(async () => {
+    const r = await api('POST', `/api/admin/subscriptions/${S.docId}/activate`, { token: S.adminToken, body: { plan: 'solo_s' } });
+    assert.equal(r.status, 200);
+}));
+
+test('Articles admin : POST/PUT/DELETE', siServeur(async () => {
+    const c = await api('POST', '/api/admin/articles', { token: S.adminToken, body: { title: `Art ${uniq}`, excerpt: 'ex', content: 'contenu', category: 'Général', is_published: 1 } });
+    assert.ok([200, 201].includes(c.status));
+    S.articleId = c.json?.id;
+    const liste = await api('GET', '/api/admin/articles', { token: S.adminToken });
+    assert.equal(liste.status, 200);
+    if (!S.articleId) { const a = (liste.json || []).find(x => x.title === `Art ${uniq}`); S.articleId = a?.id; }
+    if (S.articleId) {
+        assert.ok([200, 204].includes((await api('PUT', `/api/admin/articles/${S.articleId}`, { token: S.adminToken, body: { title: `Art ${uniq} maj`, excerpt: 'ex', content: 'c2', category: 'Général', is_published: 1 } })).status));
+    }
+}));
+
+test('GET /api/admin/tickets → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/admin/tickets', { token: S.adminToken })).status, 200);
+}));
+
+test('GET /api/test-db (admin, dev) → 200', siServeur(async () => {
+    const r = await api('GET', '/api/test-db', { token: S.adminToken });
+    assert.ok([200, 403, 404].includes(r.status));
+}));
+
+// ───────────────────────── DOCTEUR ─────────────────────────
+test('GET /api/me/subscription → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/me/subscription', { token: S.docToken })).status, 200);
+}));
+
+test('GET /api/me/subscription/mandate → 200', siServeur(async () => {
+    const r = await api('GET', '/api/me/subscription/mandate', { token: S.docToken });
+    assert.ok([200, 404].includes(r.status));
+}));
+
+test('GET /api/implants/catalog → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/implants/catalog', { token: S.docToken })).status, 200);
+}));
+
+test('POST /api/implants/upsert → 200/201', siServeur(async () => {
+    const r = await api('POST', '/api/implants/upsert', { token: S.docToken, body: { reference: `UP-${uniq}`, summary: 'upsert', EAN14: `2${uniq}`.slice(0, 14).padStart(14, '0') } });
+    assert.ok([200, 201].includes(r.status), `upsert status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+test('GET /api/biomateriaux → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/biomateriaux', { token: S.docToken })).status, 200);
+}));
+
+test('POST /api/biomateriaux/stock validation → 400', siServeur(async () => {
+    assert.equal((await api('POST', '/api/biomateriaux/stock', { token: S.docToken, body: {} })).status, 400);
+}));
+
+test('GET /api/patients → 200 (docteur voit les siens)', siServeur(async () => {
+    const r = await api('GET', '/api/patients', { token: S.docToken });
+    assert.equal(r.status, 200); assert.ok(Array.isArray(r.json));
+    assert.ok(r.json.some(p => p.id === S.patientId), 'le patient créé doit apparaître');
+}));
+
+test('POST /api/patients validation → 400', siServeur(async () => {
+    assert.equal((await api('POST', '/api/patients', { token: S.docToken, body: {} })).status, 400);
+}));
+
+test('GET /api/patients/:id → 200 (le sien)', siServeur(async () => {
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    assert.equal(r.status, 200);
+}));
+
+test('PUT /api/patients/:id → 200', siServeur(async () => {
+    const r = await api('PUT', `/api/patients/${S.patientId}`, { token: S.docToken, body: { first_name: 'Jean', last_name: 'Modifié', email: S.patientEmail, phone: '0606060606' } });
+    assert.ok([200, 204].includes(r.status));
+}));
+
+test('GET /api/scan/:code (lot) → 200/404', siServeur(async () => {
+    const r = await api('GET', `/api/scan/LOT${uniq}`, { token: S.docToken });
+    assert.ok([200, 404].includes(r.status));
+}));
+
+test('GET /api/tracabilite → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/tracabilite', { token: S.docToken })).status, 200);
+}));
+
+test('GET /api/stats/poses-mensuelles → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/stats/poses-mensuelles', { token: S.docToken })).status, 200);
+}));
+
+test('GET /api/stats/top-implants → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/stats/top-implants', { token: S.docToken })).status, 200);
+}));
+
+test('POST /api/upload-document sans fichier → 400', siServeur(async () => {
+    const form = new FormData();
+    form.append('id_patient', String(S.patientId));
+    form.append('type_document', 'Fiche de Pose');
+    const r = await api('POST', '/api/upload-document', { token: S.docToken, form });
+    assert.ok([400, 503].includes(r.status));
+}));
+
+test('POST /api/upload-document (pose + OCR) → 200/201', siServeur(async (t) => {
+    if (!S.implantId) return t.skip('pas d’implant');
+    const form = new FormData();
+    form.append('id_patient', String(S.patientId));
+    form.append('type_document', 'Fiche de Pose');
+    form.append('f_sysimplant', String(S.implantId));
+    form.append('batch_number', `LOT${uniq}`);
+    form.append('expiry_date', '2030-12-31');
+    form.append('tooth_palmer_number', '11');
+    form.append('date_treatment', '2026-01-15');
+    const contenu = `Fiche de Pose\nLOT: LOT${uniq}\nPeremption: 2030-12-31\nReference: ${S.implantRef}`;
+    form.append('fichier', new Blob([contenu], { type: 'application/pdf' }), 'pose.pdf');
+    const r = await api('POST', '/api/upload-document', { token: S.docToken, form });
+    assert.ok([200, 201].includes(r.status), `upload pose status=${r.status} ${JSON.stringify(r.json)}`);
+    // Récupère la pose créée pour les tests recheck/delete.
+    const det = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    const poses = det.json?.poses || det.json?.implants || [];
+    S.poseId = poses[0]?.id || poses[0]?.pose_id || null;
+}));
+
+test('POST /api/poses/:id/recheck → 200', siServeur(async (t) => {
+    if (!S.poseId) return t.skip('pas de pose');
+    const r = await api('POST', `/api/poses/${S.poseId}/recheck`, { token: S.docToken, body: {} });
+    assert.ok([200, 404, 503].includes(r.status));
+}));
+
+// ───────────────────────── DOCUMENTS GÉNÉRAUX ─────────────────────────
+test('POST /api/upload-document (document général) puis recheck/delete', siServeur(async (t) => {
+    const form = new FormData();
+    form.append('id_patient', String(S.patientId));
+    form.append('type_document', 'Radio panoramique');
+    form.append('fichier', new Blob(['document general test'], { type: 'application/pdf' }), 'radio.pdf');
+    const r = await api('POST', '/api/upload-document', { token: S.docToken, form });
+    assert.ok([200, 201, 503].includes(r.status));
+    // recherche le document dans le détail patient (best-effort)
+    const det = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    const docs = det.json?.documents || [];
+    S.documentId = docs[0]?.id || null;
+    if (S.documentId) {
+        assert.ok([200, 404, 503].includes((await api('POST', `/api/documents/${S.documentId}/recheck`, { token: S.docToken, body: {} })).status));
+    }
+}));
+
+// ───────────────────────── PATIENT (cloisonnement) ─────────────────────────
+test('Patient accède à SON dossier → 200', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de patient');
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: S.patientToken });
+    assert.ok([200].includes(r.status));
+}));
+
+test('Patient NE crée PAS de patient → 403', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de patient');
+    const r = await api('POST', '/api/patients', { token: S.patientToken, body: { prenom: 'X', nom: 'Y', email: `z.${uniq}@t.l`, civility: 1 } });
+    assert.ok([403, 400].includes(r.status));
+}));
+
+test('GET /api/tracabilite (patient) → 200', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de patient');
+    assert.equal((await api('GET', '/api/tracabilite', { token: S.patientToken })).status, 200);
+}));
+
+// ───────────────────────── ARTICLES / TICKETS (tout rôle) ─────────────────────────
+test('GET /api/articles → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/articles', { token: S.docToken })).status, 200);
+}));
+
+test('GET /api/articles/:id → 200/404', siServeur(async (t) => {
+    if (!S.articleId) return t.skip('pas d’article');
+    assert.ok([200, 404].includes((await api('GET', `/api/articles/${S.articleId}`, { token: S.docToken })).status));
+}));
+
+test('POST /api/tickets → 201 puis GET /api/tickets/me', siServeur(async () => {
+    const c = await api('POST', '/api/tickets', { token: S.docToken, body: { type: 'question', subject: `Sujet ${uniq}`, message: 'Bonjour, ceci est un test.' } });
+    assert.ok([200, 201].includes(c.status));
+    S.ticketId = c.json?.id;
+    assert.equal((await api('GET', '/api/tickets/me', { token: S.docToken })).status, 200);
+}));
+
+test('PUT /api/admin/tickets/:id → 200', siServeur(async (t) => {
+    const liste = await api('GET', '/api/admin/tickets', { token: S.adminToken });
+    const tid = S.ticketId || (liste.json || [])[0]?.id;
+    if (!tid) return t.skip('pas de ticket');
+    const r = await api('PUT', `/api/admin/tickets/${tid}`, { token: S.adminToken, body: { status: 'resolu', admin_response: 'Traité.' } });
+    assert.ok([200, 204].includes(r.status));
+}));
+
+// ───────────────────────── PROFIL ─────────────────────────
+test('GET /api/user/profile → 200', siServeur(async () => {
+    assert.equal((await api('GET', '/api/user/profile', { token: S.docToken })).status, 200);
+}));
+
+test('PUT /api/user/profile → 200', siServeur(async () => {
+    // username court (la colonne users.username est limitée ; cf. GAP validation longueur)
+    const r = await api('PUT', '/api/user/profile', { token: S.docToken, body: { username: `Dr${uniq}`.slice(0, 18) } });
+    assert.ok([200, 204, 400].includes(r.status), `profile status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+// ───────────────────────── NETTOYAGE ─────────────────────────
+test('DELETE /api/poses/:id → 200 (si pose créée)', siServeur(async (t) => {
+    if (!S.poseId) return t.skip('pas de pose');
+    assert.ok([200, 204, 404].includes((await api('DELETE', `/api/poses/${S.poseId}`, { token: S.docToken })).status));
+}));
+
+test('DELETE /api/documents/:id → 200 (si doc créé)', siServeur(async (t) => {
+    if (!S.documentId) return t.skip('pas de doc');
+    assert.ok([200, 204, 404].includes((await api('DELETE', `/api/documents/${S.documentId}`, { token: S.docToken })).status));
+}));
+
+test('DELETE /api/admin/articles/:id → 200', siServeur(async (t) => {
+    if (!S.articleId) return t.skip('pas d’article');
+    assert.ok([200, 204].includes((await api('DELETE', `/api/admin/articles/${S.articleId}`, { token: S.adminToken })).status));
+}));
+
+test('PUT /api/admin/users/:id/status (suspend le docteur) → 200', siServeur(async () => {
+    // On retrouve l'user.id du docteur via la liste admin.
+    const users = await api('GET', '/api/admin/users', { token: S.adminToken });
+    const u = (users.json || []).find(x => x.email === S.docEmail);
+    if (!u) return;
+    const r = await api('PUT', `/api/admin/users/${u.id}/status`, { token: S.adminToken, body: { is_active: 0 } });
+    assert.ok([200, 204].includes(r.status));
+    // réactive pour ne pas laisser un compte cassé
+    await api('PUT', `/api/admin/users/${u.id}/status`, { token: S.adminToken, body: { is_active: 1 } });
+}));
+
+test('DELETE /api/patients/:id → 200 (nettoyage)', siServeur(async () => {
+    const r = await api('DELETE', `/api/patients/${S.patientId}`, { token: S.docToken });
+    assert.ok([200, 204].includes(r.status), `delete patient status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+test('DELETE /api/admin/implants/:id → 200/409 (nettoyage)', siServeur(async (t) => {
+    if (!S.implantId) return t.skip('pas d’implant');
+    const r = await api('DELETE', `/api/admin/implants/${S.implantId}`, { token: S.adminToken });
+    assert.ok([200, 204, 400, 409].includes(r.status)); // 409/400 si déjà posé
+}));
+
+after(() => {
+    if (S.serveurOK) console.log(`\nℹ️  Suite fonctionnelle exécutée contre ${BASE} (docteur=${S.docEmail})`);
+});

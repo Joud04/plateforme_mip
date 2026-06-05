@@ -5,3 +5,6 @@ pdfplumber>=0.11.0      # extraction texte des PDF natifs (pas d'OCR)
 python-dateutil>=2.9.0  # parser dates en formats variés (FR/EN)
 Pillow>=10.0.0          # lecture des images (JPG/PNG)
 pytesseract>=0.3.10     # OCR Tesseract — dégrade gracieusement si Tesseract n'est pas installé sur le système
+rapidfuzz>=3.0.0        # matching tolérant aux fautes OCR (distance Levenshtein sur lots/références)
+numpy>=1.24.0           # support opencv
+opencv-python-headless>=4.8.0  # pré-traitement image OCR (rotation, photo dégradée) — variante sans GUI

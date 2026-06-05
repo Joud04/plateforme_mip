@@ -65,21 +65,26 @@ const COOKIE_OPTIONS = {
     path: '/',
 };
 
-// 🛡️ Rate limiters — protègent les endpoints sensibles contre brute-force et abus
-const limiteurAuth = rateLimit({
+// 🛡️ Rate limiters — protègent les endpoints sensibles contre brute-force et abus.
+//    RATE_LIMIT_DISABLED=true désactive les limiteurs (UNIQUEMENT pour les tests
+//    automatisés en environnement isolé). Par défaut, les limiteurs sont ACTIFS.
+const RATE_LIMIT_DISABLED = process.env.RATE_LIMIT_DISABLED === 'true';
+const sansLimite = (req, res, next) => next();
+const limiteurAuth = RATE_LIMIT_DISABLED ? sansLimite : rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { message: "Trop de tentatives. Réessayez dans 15 minutes." },
 });
-const limiteurMotDePasse = rateLimit({
+const limiteurMotDePasse = RATE_LIMIT_DISABLED ? sansLimite : rateLimit({
     windowMs: 60 * 60 * 1000,
     limit: 5,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { message: "Trop de demandes. Réessayez dans 1 heure." },
 });
+if (RATE_LIMIT_DISABLED) console.warn('⚠️  RATE_LIMIT_DISABLED=true — rate limiting désactivé (réservé aux tests).');
 
 // 🛡️ Schémas zod et middleware de validation des inputs
 const motDePasseSchema = z.string()
@@ -551,8 +556,8 @@ app.post('/api/admin/implants', authenticateToken, isAdmin, valider(schemas.impl
     const { reference, summary, EAN14 } = req.body;
     try {
         await pool.query(
-            'INSERT INTO implants (reference, summary, EAN14) VALUES (?, ?, ?)',
-            [reference, summary, EAN14]
+            'INSERT INTO implants (reference, summary, EAN14, f_user_insert, datetime_insert) VALUES (?, ?, ?, ?, NOW())',
+            [reference, summary, EAN14, req.user.id]
         );
         res.json({ message: "Nouvel implant ajouté au catalogue avec succès !" });
     } catch (error) {
@@ -2989,11 +2994,22 @@ app.delete('/api/patients/:id', authenticateToken, requireActiveSubscription, au
             }
         }
 
+        // 🧹 Suppression des dépendances AVANT le patient (sinon violation de clé
+        //    étrangère). On nettoie poses, liens docteur, documents, invitations et
+        //    le compte utilisateur du patient s'il a activé son espace.
         await pool.query('DELETE FROM patient_allx_implant WHERE f_syspatient = ?', [id]);
         await pool.query('DELETE FROM patient_allx_doctor WHERE f_syspatient = ?', [id]);
+        if (featureFlags.patientDocuments) {
+            await pool.query('DELETE FROM patient_documents WHERE f_syspatient = ?', [id]);
+        }
+        if (featureFlags.patientInvitations) {
+            await pool.query('DELETE FROM patient_invitations WHERE f_syspatient = ?', [id]);
+        }
+        await pool.query('DELETE FROM users WHERE f_syspatient = ?', [id]);
         await pool.query('DELETE FROM patients WHERE id = ?', [id]);
         res.json({ message: "Patient supprimé avec succès" });
     } catch (error) {
+        console.error("Erreur suppression patient :", error);
         res.status(500).json({ message: "Erreur lors de la suppression" });
     }
 });

@@ -18,7 +18,9 @@ services:
     volumes:
       - db_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${DB_ROOT_PASSWORD:-rootpwd}"]
+      # -h 127.0.0.1 force une vraie connexion TCP (le socket localhost répond déjà
+      # pendant l'init MySQL au 1er boot, ce qui provoquait une race sur les migrations).
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${DB_ROOT_PASSWORD:-rootpwd}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -36,6 +38,9 @@ services:
       DB_HOST: db
       DB_PORT: "3306"
       NODE_ENV: development        # cookie non-secure → login OK en HTTP local
+      # Désactivé par défaut (limiteurs ACTIFS). Mettre =true UNIQUEMENT pour les tests :
+      #   RATE_LIMIT_DISABLED=true docker compose up -d
+      RATE_LIMIT_DISABLED: ${RATE_LIMIT_DISABLED:-}
     depends_on:
       db:
         condition: service_healthy
