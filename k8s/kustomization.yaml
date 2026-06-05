@@ -1,0 +1,13 @@
+# 📦 Kustomization — applique toute la stack en une commande :
+#      kubectl apply -k k8s/
+#    (le Job seed-admin n'est PAS inclus : à lancer après, cf. README.md)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 01-secret.yaml
+  - 02-configmap.yaml
+  - 10-mysql.yaml
+  - 20-api.yaml
+  - 30-web.yaml
+  - 40-ingress.yaml

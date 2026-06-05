@@ -1,0 +1,50 @@
+# 🌐 Frontend nginx : sert le SPA + reverse-proxy /api & /uploads vers le Service "api".
+#    nginx.conf (dans l'image) pointe vers http://api:5000 — résolu par le DNS du cluster.
+#    Si le pod démarre avant que le Service api existe, nginx redémarre puis se stabilise.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: mip
+spec:
+  selector:
+    app: web
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: mip
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: plateforme-web:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: 80 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              memory: "32Mi"
+              cpu: "50m"
+            limits:
+              memory: "128Mi"

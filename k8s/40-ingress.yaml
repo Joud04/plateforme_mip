@@ -1,0 +1,25 @@
+# 🚪 Ingress : expose le frontend sur http://mip.local (via l'ingress-controller nginx de minikube).
+#    Activer le controller : minikube addons enable ingress
+#    Accès : mapper mip.local vers l'IP minikube (ou 127.0.0.1 avec `minikube tunnel`)
+#            dans le fichier hosts (cf. k8s/README.md).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mip
+  namespace: mip
+  annotations:
+    # Autorise les uploads de documents (cohérent avec client_max_body_size de nginx).
+    nginx.ingress.kubernetes.io/proxy-body-size: "25m"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: mip.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80

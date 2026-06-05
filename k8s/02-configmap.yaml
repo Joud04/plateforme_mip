@@ -1,0 +1,16 @@
+# ⚙️ Configuration non-sensible.
+#    NODE_ENV=development → cookie de session non-secure (ingress en HTTP).
+#    Pour une prod derrière TLS, passer NODE_ENV=production (cookie secure) et
+#    mettre des URLs https dans CORS_ORIGIN / FRONTEND_URL.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mip-config
+  namespace: mip
+data:
+  NODE_ENV: "development"
+  PORT: "5000"
+  DB_HOST: "mysql"
+  DB_PORT: "3306"
+  CORS_ORIGIN: "http://mip.local"
+  FRONTEND_URL: "http://mip.local"

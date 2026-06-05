@@ -1,0 +1,7 @@
+# 🌐 Namespace dédié à la plateforme MIP.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mip
+  labels:
+    app.kubernetes.io/part-of: mip

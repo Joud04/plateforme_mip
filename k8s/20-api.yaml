@@ -1,0 +1,87 @@
+# 🚀 API Node (Express + OCR).
+#    - PVC pour les uploads (persistance des documents).
+#    - initContainer : attend que MySQL réponde avant de lancer l'entrypoint
+#      (qui applique les migrations puis démarre le serveur).
+#    - Service "api:5000" : ciblé par nginx (web) en reverse-proxy.
+#    L'image plateforme-api:latest doit être chargée dans minikube
+#    (minikube image load plateforme-api:latest) — imagePullPolicy: IfNotPresent.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads-pvc
+  namespace: mip
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: mip
+spec:
+  selector:
+    app: api
+  ports:
+    - port: 5000
+      targetPort: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: mip
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      initContainers:
+        - name: wait-mysql
+          image: mysql:8
+          command:
+            - sh
+            - -c
+            - 'until mysqladmin ping -h mysql -uroot -p"$DB_ROOT_PASSWORD" --silent; do echo "⏳ attente MySQL..."; sleep 3; done; echo "✅ MySQL prêt"'
+          env:
+            - name: DB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: mip-secrets, key: DB_ROOT_PASSWORD }
+      containers:
+        - name: api
+          image: plateforme-api:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: mip-config }
+            - secretRef: { name: mip-secrets }
+          ports:
+            - containerPort: 5000
+          volumeMounts:
+            - name: uploads
+              mountPath: /app/uploads
+          readinessProbe:
+            httpGet: { path: /api/health, port: 5000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet: { path: /api/health, port: 5000 }
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "768Mi"
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: uploads-pvc
