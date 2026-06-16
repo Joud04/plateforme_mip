@@ -1103,6 +1103,8 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
             }
         }
 
+        // 🔒 Données de santé (PHI) : jamais mises en cache par le navigateur/proxy.
+        res.set('Cache-Control', 'no-store');
         res.sendFile(path.join(__dirname, 'uploads', filename));
     } catch (err) {
         console.error("Erreur autorisation /uploads :", err);
@@ -3161,4 +3163,15 @@ app.listen(PORT, () => {
     if (fs.existsSync(cheminFrontend)) {
         console.log(`🌐 Plateforme accessible sur http://localhost:${PORT} (API + interface, serveur unifié)`);
     }
+});
+
+// 🛡️ Filets de sécurité au niveau process : une promesse rejetée non gérée ou une
+//    exception non capturée ne doit jamais tuer le serveur silencieusement. On loggue
+//    bruyamment pour la supervision HDS et on garde le process vivant (les erreurs
+//    par requête sont déjà traitées par le gestionnaire d'erreurs Express ci-dessus).
+process.on('unhandledRejection', (raison, promesse) => {
+    console.error("⚠️  Rejet de promesse non géré :", raison);
+});
+process.on('uncaughtException', (err) => {
+    console.error("⚠️  Exception non capturée :", err);
 });
