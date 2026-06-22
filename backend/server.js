@@ -2311,45 +2311,69 @@ if (process.env.ENABLE_TEST_SIGNUP === 'true') {
         username: z.string().min(2, "Nom : 2 caractères minimum").max(25, "Nom d'utilisateur : 25 caractères maximum"),
         email: z.string().email("Email invalide").max(120),
         password: z.string().min(8, "Mot de passe : 8 caractères minimum").max(200),
+        role: z.enum(['docteur', 'patient', 'admin'], { message: "Rôle invalide" }).optional().default('docteur'),
     });
 
     app.post('/api/test/signup', limiteurMotDePasse, valider(testSignupSchema), async (req, res) => {
-        const { username, email, password } = req.body;
+        const { username, email, password, role } = req.body;
         try {
             const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
             const nomParts = username.split(' ');
             const firstName = nomParts[0];
             const lastName = nomParts.slice(1).join(' ') || 'Test';
+            const consentColumn = featureFlags.userConsentCgu;
 
-            // Crée le docteur, exempté d'abonnement → pas de mur de paiement.
-            const [doctorResult] = await pool.query(
-                `INSERT INTO doctors (
-                    civility, first_name, last_name, email, medical_assoc_number,
-                    f_country, subscription_date, datetime_insert, f_user_insert, f_user_update, datetime_update
-                 ) VALUES (?, ?, ?, ?, ?, ?, CURDATE(), NOW(), 1, 1, NOW())`,
-                [null, firstName, lastName, email, null, null]
-            );
-            const newDoctorId = doctorResult.insertId;
-
-            // Exempte d'abonnement si la migration souscription est en place.
-            if (featureFlags.doctorSubscription) {
+            if (role === 'patient') {
+                // 🧑‍🦽 Patient : fiche patients minimale + compte lié (f_syspatient).
+                //    f_user_insert=1 (sentinel) car création hors session docteur.
+                const requetePatient = featureFlags.patientActivationCode
+                    ? `INSERT INTO patients (first_name, last_name, email, activation_code, civility,
+                        datetime_insert, f_user_insert, datetime_update, f_user_update)
+                       VALUES (?, ?, ?, NULL, 1, NOW(), 1, NOW(), 1)`
+                    : `INSERT INTO patients (first_name, last_name, email, civility,
+                        datetime_insert, f_user_insert, datetime_update, f_user_update)
+                       VALUES (?, ?, ?, 1, NOW(), 1, NOW(), 1)`;
+                const [patientResult] = await pool.query(requetePatient, [firstName, lastName, email]);
+                const newPatientId = patientResult.insertId;
                 await pool.query(
-                    `UPDATE doctors
-                     SET subscription_status = 'exempt', subscription_expires_at = NULL, subscription_updated_at = NOW()
-                     WHERE id = ?`,
-                    [newDoctorId]
+                    consentColumn
+                        ? 'INSERT INTO users (username, email, password, f_syspatient, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())'
+                        : 'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, ?, ?)',
+                    [username, email, hashedPassword, newPatientId]
                 );
-            }
-
-            // Crée le compte utilisateur lié (consentement CGU horodaté si migration en place).
-            if (featureFlags.userConsentCgu) {
+            } else if (role === 'admin') {
+                // 👑 Admin : user SANS f_sysdoctor ni f_syspatient (cf. CLAUDE.md).
                 await pool.query(
-                    'INSERT INTO users (username, email, password, f_sysdoctor, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())',
-                    [username, email, hashedPassword, newDoctorId]
+                    consentColumn
+                        ? 'INSERT INTO users (username, email, password, consent_cgu_datetime) VALUES (?, ?, ?, NOW())'
+                        : 'INSERT INTO users (username, email, password) VALUES (?, ?, ?)',
+                    [username, email, hashedPassword]
                 );
             } else {
+                // 🩺 Docteur (défaut) : exempté d'abonnement → pas de mur de paiement.
+                const [doctorResult] = await pool.query(
+                    `INSERT INTO doctors (
+                        civility, first_name, last_name, email, medical_assoc_number,
+                        f_country, subscription_date, datetime_insert, f_user_insert, f_user_update, datetime_update
+                     ) VALUES (?, ?, ?, ?, ?, ?, CURDATE(), NOW(), 1, 1, NOW())`,
+                    [1, firstName, lastName, email, '', null]
+                );
+                const newDoctorId = doctorResult.insertId;
+
+                // Exempte d'abonnement si la migration souscription est en place.
+                if (featureFlags.doctorSubscription) {
+                    await pool.query(
+                        `UPDATE doctors
+                         SET subscription_status = 'exempt', subscription_expires_at = NULL, subscription_updated_at = NOW()
+                         WHERE id = ?`,
+                        [newDoctorId]
+                    );
+                }
+
                 await pool.query(
-                    'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)',
+                    consentColumn
+                        ? 'INSERT INTO users (username, email, password, f_sysdoctor, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())'
+                        : 'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)',
                     [username, email, hashedPassword, newDoctorId]
                 );
             }
@@ -2367,7 +2391,7 @@ if (process.env.ENABLE_TEST_SIGNUP === 'true') {
             );
             res.cookie('token', token, COOKIE_OPTIONS);
             return res.status(201).json({
-                message: "Compte testeur créé (exempté d'abonnement).",
+                message: `Compte testeur créé (rôle : ${role}).`,
                 token,
                 user: { id: user.id, username: user.username, email: user.email, f_sysdoctor: user.f_sysdoctor, f_syspatient: user.f_syspatient },
             });

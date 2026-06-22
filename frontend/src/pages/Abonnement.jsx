@@ -30,7 +30,7 @@ export default function Abonnement({ onOpenCmdK }) {
   //    branche est éliminée du bundle (pas de porte de contournement en prod public).
   const TEST_SHORTCUTS = import.meta.env.VITE_ENABLE_TEST_SHORTCUTS === 'true';
   const [testOuvert, setTestOuvert] = useState(false);
-  const [testForm, setTestForm] = useState({ username: '', email: '', password: '' });
+  const [testForm, setTestForm] = useState({ username: '', email: '', password: '', role: 'docteur' });
   const [testEnvoi, setTestEnvoi] = useState(false);
 
   useEffect(() => {
@@ -359,6 +359,15 @@ export default function Abonnement({ onOpenCmdK }) {
               Création rapide d'un compte exempté d'abonnement (phase de test).
             </div>
             <form onSubmit={creerCompteTesteur} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <select
+                value={testForm.role}
+                onChange={(e) => setTestForm((f) => ({ ...f, role: e.target.value }))}
+                style={champTesteurStyle}
+              >
+                <option value="docteur">Docteur</option>
+                <option value="patient">Patient</option>
+                <option value="admin">Admin</option>
+              </select>
               <input
                 required placeholder="Nom" value={testForm.username}
                 onChange={(e) => setTestForm((f) => ({ ...f, username: e.target.value }))}
