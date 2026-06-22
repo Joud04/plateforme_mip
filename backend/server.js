@@ -23,8 +23,19 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
+// 🌐 Render fournit automatiquement RENDER_EXTERNAL_URL (URL publique du service,
+//    ex. https://mip-platform.onrender.com). Comme le frontend est servi en
+//    same-origin par ce même service, on l'utilise comme fallback pour CORS_ORIGIN
+//    et FRONTEND_URL quand ils ne sont pas fournis explicitement. Évite l'œuf-poule
+//    de devoir renseigner l'URL manuellement avant la 1ère création du service.
+if (process.env.RENDER_EXTERNAL_URL) {
+    if (!process.env.CORS_ORIGIN) process.env.CORS_ORIGIN = process.env.RENDER_EXTERNAL_URL;
+    if (!process.env.FRONTEND_URL) process.env.FRONTEND_URL = process.env.RENDER_EXTERNAL_URL;
+}
+
 // 🛡️ Validation stricte des variables d'environnement au démarrage.
 //    En prod, JAMAIS de valeur par défaut silencieuse — on échoue tôt et bruyamment.
+//    (CORS_ORIGIN / FRONTEND_URL acceptent le fallback RENDER_EXTERNAL_URL ci-dessus.)
 const REQUIRED_ENV = ['JWT_SECRET', 'DB_HOST', 'DB_USER', 'DB_NAME', 'CORS_ORIGIN', 'FRONTEND_URL'];
 const manquantes = REQUIRED_ENV.filter(v => !process.env[v]);
 if (manquantes.length > 0) {
