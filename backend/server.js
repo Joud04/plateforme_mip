@@ -2297,6 +2297,90 @@ app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (
     }
 });
 
+// 🧪 ============================================================
+//    RACCOURCI TESTEURS — création de compte SANS paiement (PHASE DE TEST)
+//    ⚠️ SÉCURITÉ : cet endpoint contourne le mur d'abonnement. Il n'est enregistré
+//       QUE si ENABLE_TEST_SIGNUP === 'true'. Sur le prod public, laisser la variable
+//       absente → la route n'existe pas (404), aucune porte de contournement.
+//       À n'activer QUE sur un déploiement de test/staging restreint.
+// ============================================================
+if (process.env.ENABLE_TEST_SIGNUP === 'true') {
+    console.warn("⚠️  ENABLE_TEST_SIGNUP=true — endpoint POST /api/test/signup ACTIF (réservé aux tests, crée des comptes exemptés d'abonnement).");
+
+    const testSignupSchema = z.object({
+        username: z.string().min(2, "Nom : 2 caractères minimum").max(25, "Nom d'utilisateur : 25 caractères maximum"),
+        email: z.string().email("Email invalide").max(120),
+        password: z.string().min(8, "Mot de passe : 8 caractères minimum").max(200),
+    });
+
+    app.post('/api/test/signup', limiteurMotDePasse, valider(testSignupSchema), async (req, res) => {
+        const { username, email, password } = req.body;
+        try {
+            const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
+            const nomParts = username.split(' ');
+            const firstName = nomParts[0];
+            const lastName = nomParts.slice(1).join(' ') || 'Test';
+
+            // Crée le docteur, exempté d'abonnement → pas de mur de paiement.
+            const [doctorResult] = await pool.query(
+                `INSERT INTO doctors (
+                    civility, first_name, last_name, email, medical_assoc_number,
+                    f_country, subscription_date, datetime_insert, f_user_insert, f_user_update, datetime_update
+                 ) VALUES (?, ?, ?, ?, ?, ?, CURDATE(), NOW(), 1, 1, NOW())`,
+                [null, firstName, lastName, email, null, null]
+            );
+            const newDoctorId = doctorResult.insertId;
+
+            // Exempte d'abonnement si la migration souscription est en place.
+            if (featureFlags.doctorSubscription) {
+                await pool.query(
+                    `UPDATE doctors
+                     SET subscription_status = 'exempt', subscription_expires_at = NULL, subscription_updated_at = NOW()
+                     WHERE id = ?`,
+                    [newDoctorId]
+                );
+            }
+
+            // Crée le compte utilisateur lié (consentement CGU horodaté si migration en place).
+            if (featureFlags.userConsentCgu) {
+                await pool.query(
+                    'INSERT INTO users (username, email, password, f_sysdoctor, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())',
+                    [username, email, hashedPassword, newDoctorId]
+                );
+            } else {
+                await pool.query(
+                    'INSERT INTO users (username, email, password, f_sysdoctor) VALUES (?, ?, ?, ?)',
+                    [username, email, hashedPassword, newDoctorId]
+                );
+            }
+
+            // Auto-login : pose le cookie de session pour entrer directement.
+            const [users] = await pool.query(
+                'SELECT id, username, email, f_sysdoctor, f_syspatient FROM users WHERE email = ? LIMIT 1',
+                [email]
+            );
+            const user = users[0];
+            const token = jwt.sign(
+                { id: user.id, email: user.email, f_sysdoctor: user.f_sysdoctor, f_syspatient: user.f_syspatient },
+                SECRET_KEY,
+                { expiresIn: '24h' }
+            );
+            res.cookie('token', token, COOKIE_OPTIONS);
+            return res.status(201).json({
+                message: "Compte testeur créé (exempté d'abonnement).",
+                token,
+                user: { id: user.id, username: user.username, email: user.email, f_sysdoctor: user.f_sysdoctor, f_syspatient: user.f_syspatient },
+            });
+        } catch (err) {
+            if (err.code === 'ER_DUP_ENTRY') {
+                return res.status(409).json({ message: "Cet email est déjà utilisé." });
+            }
+            console.error("Erreur test signup :", err);
+            return res.status(500).json({ message: "Erreur serveur." });
+        }
+    });
+}
+
 // Route pour récupérer les biomatériaux (réservée docteurs et admins)
 // Le docteur ne voit que SON stock ; l'admin voit tout.
 app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async (req, res) => {

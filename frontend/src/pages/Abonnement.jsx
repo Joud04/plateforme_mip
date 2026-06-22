@@ -25,6 +25,14 @@ export default function Abonnement({ onOpenCmdK }) {
   const [mandat, setMandat] = useState(null);
   const [chargement, setChargement] = useState(true);
 
+  // 🧪 Raccourci testeurs (phase de test) — gardé derrière VITE_ENABLE_TEST_SHORTCUTS.
+  //    Vite remplace la variable au build : si elle ne vaut pas 'true', toute la
+  //    branche est éliminée du bundle (pas de porte de contournement en prod public).
+  const TEST_SHORTCUTS = import.meta.env.VITE_ENABLE_TEST_SHORTCUTS === 'true';
+  const [testOuvert, setTestOuvert] = useState(false);
+  const [testForm, setTestForm] = useState({ username: '', email: '', password: '' });
+  const [testEnvoi, setTestEnvoi] = useState(false);
+
   useEffect(() => {
     const charger = async () => {
       try {
@@ -65,6 +73,39 @@ export default function Abonnement({ onOpenCmdK }) {
     localStorage.removeItem('user');
     localStorage.removeItem('token');
     window.location.assign('/login');
+  };
+
+  // 🧪 Crée un compte testeur exempté d'abonnement puis entre directement dans la
+  //    plateforme. N'appelle l'API que si le raccourci testeur est activé au build.
+  const champTesteurStyle = {
+    padding: '9px 11px', borderRadius: 8, border: '1px solid var(--border-2)',
+    background: 'var(--surface)', color: 'var(--ink-1)', fontSize: 13, outline: 'none',
+  };
+  const creerCompteTesteur = async (e) => {
+    e.preventDefault();
+    if (!TEST_SHORTCUTS) return;
+    setTestEnvoi(true);
+    try {
+      const res = await fetch(`${API_URL}/api/test/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(testForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        push(data.message || 'Création du compte testeur impossible.', { tone: 'danger' });
+        setTestEnvoi(false);
+        return;
+      }
+      if (data.user) localStorage.setItem('user', JSON.stringify(data.user));
+      push('Compte testeur créé — accès en cours…', { tone: 'success' });
+      // Rechargement complet → App relit /api/me (cookie posé) et entre dans la plateforme.
+      window.location.assign('/');
+    } catch {
+      push('Erreur réseau.', { tone: 'danger' });
+      setTestEnvoi(false);
+    }
   };
 
   // 🔐 Accès admin discret (visiteur non connecté uniquement) :
@@ -283,7 +324,68 @@ export default function Abonnement({ onOpenCmdK }) {
             4. Ton compte est activé pour 1 mois — tu retrouves l'accès complet à la plateforme.
           </div>
         </Card>
+
+        {/* 🧪 Déclencheur discret du compte testeur — visible uniquement quand le
+            raccourci est activé au build (VITE_ENABLE_TEST_SHORTCUTS=true) et pour
+            un visiteur non connecté. Éliminé du bundle prod public sinon. */}
+        {TEST_SHORTCUTS && !utilisateurConnecte && (
+          <div style={{ marginTop: 18, textAlign: 'center' }}>
+            <button
+              type="button"
+              onClick={() => setTestOuvert(true)}
+              style={{
+                background: 'none', border: 'none', cursor: 'pointer',
+                fontSize: 11, color: 'var(--ink-3)', opacity: 0.5, letterSpacing: '0.04em',
+              }}
+            >
+              · accès testeur ·
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* 🧪 Modale de création de compte testeur (exempté d'abonnement). */}
+      {TEST_SHORTCUTS && testOuvert && (
+        <div
+          onClick={() => !testEnvoi && setTestOuvert(false)}
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16,
+          }}
+        >
+          <Card onClick={(e) => e.stopPropagation()} style={{ padding: 24, width: '100%', maxWidth: 380 }}>
+            <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginBottom: 4 }}>Compte testeur</div>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginBottom: 16 }}>
+              Création rapide d'un compte exempté d'abonnement (phase de test).
+            </div>
+            <form onSubmit={creerCompteTesteur} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <input
+                required placeholder="Nom" value={testForm.username}
+                onChange={(e) => setTestForm((f) => ({ ...f, username: e.target.value }))}
+                style={champTesteurStyle}
+              />
+              <input
+                required type="email" placeholder="Email" value={testForm.email}
+                onChange={(e) => setTestForm((f) => ({ ...f, email: e.target.value }))}
+                style={champTesteurStyle}
+              />
+              <input
+                required type="password" placeholder="Mot de passe (8+ caractères)" value={testForm.password}
+                onChange={(e) => setTestForm((f) => ({ ...f, password: e.target.value }))}
+                style={champTesteurStyle}
+              />
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <Button type="button" variant="ghost" onClick={() => setTestOuvert(false)} disabled={testEnvoi} style={{ flex: 1 }}>
+                  Annuler
+                </Button>
+                <Button type="submit" disabled={testEnvoi} style={{ flex: 1 }}>
+                  {testEnvoi ? 'Création…' : 'Créer & entrer'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }
