@@ -16,6 +16,11 @@ WORKDIR /fe
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+# 🧪 Raccourci testeur : lu par Vite AU BUILD (import.meta.env.VITE_*). Passé en
+#    build-arg ; vide par défaut → code testeur éliminé du bundle. Render fournit
+#    automatiquement les variables d'env du service comme build-args.
+ARG VITE_ENABLE_TEST_SHORTCUTS=""
+ENV VITE_ENABLE_TEST_SHORTCUTS=$VITE_ENABLE_TEST_SHORTCUTS
 # VITE_API_URL vide en prod → API same-origin (cf. frontend/src/lib/api.js).
 RUN npm run build
 

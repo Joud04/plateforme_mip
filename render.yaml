@@ -51,6 +51,15 @@ services:
       - key: FRONTEND_URL
         sync: false
 
+      # 🧪 Raccourci testeur (phase de test restreinte). Les DEUX doivent valoir
+      #    'true' pour activer la création de compte exemptée d'abonnement.
+      #    Laisser vide/absent en prod public. ENABLE_TEST_SIGNUP : runtime (route
+      #    backend). VITE_ENABLE_TEST_SHORTCUTS : build-arg (UI frontend, lu par Vite).
+      - key: ENABLE_TEST_SIGNUP
+        sync: false
+      - key: VITE_ENABLE_TEST_SHORTCUTS
+        sync: false
+
       # ✉️ SMTP reset mot de passe (optionnel pour un test) — Gmail App Password.
       - key: GMAIL_USER
         sync: false
