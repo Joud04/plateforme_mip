@@ -12,7 +12,8 @@ set -e
 echo "⏳ Attente de la base ${DB_NAME:-?}@${DB_HOST:-?}:${DB_PORT:-3306}..."
 node -e "
 const mysql = require('mysql2/promise');
-const cfg = { host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 3306), user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME };
+const dbSsl = process.env.DB_SSL === 'true' ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' } : undefined;
+const cfg = { host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 3306), user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME, ...(dbSsl ? { ssl: dbSsl } : {}) };
 (async () => {
   for (let i = 0; i < 60; i++) {
     try { const c = await mysql.createConnection(cfg); await c.end(); console.log('✅ Base joignable'); process.exit(0); }

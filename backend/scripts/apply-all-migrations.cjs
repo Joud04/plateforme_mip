@@ -36,12 +36,23 @@ const TOLERABLE_CODES = [
         process.exit(1);
     }
 
+    // 🔒 SSL optionnel (DB_SSL=true) — aligné sur server.js. Indispensable pour les
+    //    MySQL cloud (Aiven) qui imposent TLS. rejectUnauthorized=false accepte le
+    //    certificat de l'hébergeur sans fichier CA local (DB_SSL_REJECT_UNAUTHORIZED).
+    const dbSsl = process.env.DB_SSL === 'true'
+        ? { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' }
+        : undefined;
+
     const pool = await mysql.createPool({
         host: process.env.DB_HOST,
+        // ⚠️ Sans le port, on tape 3306 par défaut → ETIMEDOUT sur un MySQL cloud
+        //    qui écoute sur un port custom (ex. Aiven 13770).
+        port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 3306,
         user: process.env.DB_USER,
         password: process.env.DB_PASSWORD,
         database: process.env.DB_NAME,
         multipleStatements: false,
+        ...(dbSsl ? { ssl: dbSsl } : {}),
     });
 
     console.log(`\n📦 Application de ${fichiers.length} migrations sur la BDD ${process.env.DB_NAME}@${process.env.DB_HOST}\n`);

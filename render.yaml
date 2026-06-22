@@ -39,6 +39,10 @@ services:
       # TLS exigé par la plupart des MySQL cloud (Aiven, etc.) → laisser 'true'.
       - key: DB_SSL
         value: "true"
+      # Accepte le certificat de l'hébergeur cloud sans fichier CA local
+      # (Aiven : certificat de l'opérateur, non présent dans le conteneur).
+      - key: DB_SSL_REJECT_UNAUTHORIZED
+        value: "false"
 
       # 🌐 URLs publiques — À RENSEIGNER après la 1ère création avec l'URL Render
       #    (https://<nom-du-service>.onrender.com), puis redéployer.
