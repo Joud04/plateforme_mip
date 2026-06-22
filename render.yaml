@@ -1,0 +1,54 @@
+# 🚀 Blueprint Render — plateforme MIP (image Docker combinée frontend + API + OCR).
+#
+# Render n'offre PAS de MySQL managé (PostgreSQL uniquement) → la base MySQL doit
+# être externe (Aiven / Railway / Clever Cloud free tier, ou autre hôte joignable
+# depuis Internet). Renseigner DB_* dans le dashboard (marqués sync:false ci-dessous).
+#
+# ⚠️ Disque éphémère : sur le plan free, backend/uploads/ est EFFACÉ à chaque
+#    redéploiement/redémarrage. Pour conserver les documents patients, ajouter un
+#    Render Disk (plan payant) monté sur /app/uploads — voir RENDER.md.
+
+services:
+  - type: web
+    name: mip-platform
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      # 🔑 Secret JWT — généré automatiquement par Render (≥ 32 caractères).
+      - key: JWT_SECRET
+        generateValue: true
+
+      # 🗄️ Base MySQL externe — À RENSEIGNER dans le dashboard (sync:false).
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      # TLS exigé par la plupart des MySQL cloud (Aiven, etc.) → laisser 'true'.
+      - key: DB_SSL
+        value: "true"
+
+      # 🌐 URLs publiques — À RENSEIGNER après la 1ère création avec l'URL Render
+      #    (https://<nom-du-service>.onrender.com), puis redéployer.
+      - key: CORS_ORIGIN
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+
+      # ✉️ SMTP reset mot de passe (optionnel pour un test) — Gmail App Password.
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false

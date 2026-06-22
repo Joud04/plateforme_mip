@@ -1,0 +1,24 @@
+# Contexte de build Render (image combinée à la racine) — exclure le superflu.
+**/node_modules
+**/dist
+**/dist-ssr
+frontend/dist
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/tessdata/*.traineddata
+backend/daemon
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.github
+.claude
+.playwright-mcp
+k8s
+*.md
+!OCR.md
+**/*.log
+__pycache__
+**/*.pyc
+.vscode
+.idea
