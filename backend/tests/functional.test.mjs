@@ -89,7 +89,7 @@ before(async () => {
 
     // 6. Docteur crée un patient (génère invitation)
     S.patientEmail = `pat.${uniq}@test.local`;
-    const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Jean', nom: 'Testeur', email: S.patientEmail, civility: 1, telephone: '0102030405' } });
+    const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Jean', nom: 'Testeur', email: S.patientEmail, civility: 1, adresse: '12 rue de Test', telephone: '0102030405' } });
     assert.equal(cp.status, 201, 'création patient doit réussir');
     S.patientId = cp.json.id;
 
@@ -283,7 +283,7 @@ test('GET /api/patients/:id → 200 (le sien)', siServeur(async () => {
 }));
 
 test('PUT /api/patients/:id → 200', siServeur(async () => {
-    const r = await api('PUT', `/api/patients/${S.patientId}`, { token: S.docToken, body: { first_name: 'Jean', last_name: 'Modifié', email: S.patientEmail, phone: '0606060606' } });
+    const r = await api('PUT', `/api/patients/${S.patientId}`, { token: S.docToken, body: { first_name: 'Jean', last_name: 'Modifié', email: S.patientEmail, civility: 1, address: '12 rue de Test', phone: '0606060606' } });
     assert.ok([200, 204].includes(r.status));
 }));
 
@@ -420,9 +420,10 @@ test('DELETE /api/poses/:id → 200 (si pose créée)', siServeur(async (t) => {
     assert.ok([200, 204, 404].includes((await api('DELETE', `/api/poses/${S.poseId}`, { token: S.docToken })).status));
 }));
 
-test('DELETE /api/documents/:id → 200 (si doc créé)', siServeur(async (t) => {
+test('DELETE /api/documents/:id → 403 (documents immuables)', siServeur(async (t) => {
     if (!S.documentId) return t.skip('pas de doc');
-    assert.ok([200, 204, 404].includes((await api('DELETE', `/api/documents/${S.documentId}`, { token: S.docToken })).status));
+    // 🔒 Les documents sont définitifs : la suppression est verrouillée côté serveur.
+    assert.equal((await api('DELETE', `/api/documents/${S.documentId}`, { token: S.docToken })).status, 403);
 }));
 
 test('DELETE /api/admin/articles/:id → 200', siServeur(async (t) => {
