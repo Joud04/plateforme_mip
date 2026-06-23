@@ -16,7 +16,7 @@ export default function Sidebar() {
   const items = [
     { key: 'dashboard',    to: '/',             label: 'Accueil',      icon: 'home' },
     { key: 'patients',     to: '/patients',     label: 'Patients',     icon: 'users' },
-    { key: 'biomateriaux', to: '/biomateriaux', label: 'Biomatériaux', icon: 'package' },
+    { key: 'gestion-stock', to: '/gestion-stock', label: 'Gestion Stock', icon: 'package' },
     { key: 'tracabilite',  to: '/tracabilite',  label: 'Traçabilité',  icon: 'scan' },
     { key: 'articles',     to: '/articles',     label: 'Articles',     icon: 'file' },
   ];
@@ -39,14 +39,14 @@ export default function Sidebar() {
   };
 
   return (
-    <aside style={{
+    <aside className="app-sidebar" style={{
       width: 248, flexShrink: 0,
       background: 'var(--surface-2)',
       borderRight: '1px solid var(--border)',
       display: 'flex', flexDirection: 'column',
       height: '100vh', position: 'sticky', top: 0,
     }}>
-      <div style={{ padding: '20px 18px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div className="sb-brand" style={{ padding: '20px 18px 14px', display: 'flex', alignItems: 'center', gap: 10 }}>
         <Icon name="logo-mark" size={28} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13.5, letterSpacing: '-0.01em' }}>MIP</div>
@@ -54,14 +54,14 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <nav style={{ flex: 1, padding: '6px 10px 0', overflowY: 'auto' }}>
-        <div style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '8px 8px 6px', fontWeight: 500 }}>
+      <nav className="sb-nav" style={{ flex: 1, padding: '6px 10px 0', overflowY: 'auto' }}>
+        <div className="sb-section" style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '8px 8px 6px', fontWeight: 500 }}>
           Espace
         </div>
         {items.map(it => (
           <NavItem key={it.key} active={isActive(it.to)} onClick={() => navigate(it.to)} icon={it.icon} label={it.label} />
         ))}
-        <div style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '20px 8px 6px', fontWeight: 500 }}>
+        <div className="sb-section" style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '20px 8px 6px', fontWeight: 500 }}>
           Système
         </div>
         {secondary.map(it => (
@@ -69,7 +69,7 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      <div style={{ borderTop: '1px solid var(--border)', padding: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div className="sb-foot" style={{ borderTop: '1px solid var(--border)', padding: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
         <Avatar name={currentUser?.username || 'Utilisateur'} size={32} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12.5, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{currentUser?.username || 'Utilisateur'}</div>

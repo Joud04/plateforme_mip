@@ -20,7 +20,7 @@ export default function CmdK({ open, onClose }) {
   const allItems = [
     { group: 'Navigation', icon: 'home',     label: 'Accueil',                 action: () => navigate('/') },
     { group: 'Navigation', icon: 'users',    label: 'Patients',                action: () => navigate('/patients') },
-    { group: 'Navigation', icon: 'package',  label: 'Biomatériaux',            action: () => navigate('/biomateriaux') },
+    { group: 'Navigation', icon: 'package',  label: 'Gestion Stock',           action: () => navigate('/gestion-stock') },
     { group: 'Navigation', icon: 'scan',     label: 'Traçabilité',             action: () => navigate('/tracabilite') },
     ...(isAdmin ? [{ group: 'Navigation', icon: 'shield', label: 'Administration', action: () => navigate('/admin') }] : []),
     { group: 'Actions',    icon: 'plus',     label: 'Nouveau patient',         shortcut: 'N', action: () => navigate('/ajouter-patient') },
@@ -46,7 +46,7 @@ export default function CmdK({ open, onClose }) {
         <div style={{ padding: '16px 18px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <Icon name="search" size={16} stroke="var(--ink-3)" />
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Rechercher patients, biomatériaux, actions…"
+            placeholder="Rechercher patients, stock, actions…"
             style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 14, color: 'var(--ink-1)' }} />
           <span className="mono" style={{ fontSize: 10.5, padding: '2px 6px', background: 'var(--surface-3)', borderRadius: 4, color: 'var(--ink-3)' }}>ESC</span>
         </div>

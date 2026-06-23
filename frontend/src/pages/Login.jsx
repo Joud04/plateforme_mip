@@ -4,6 +4,14 @@ import Icon from '../components/Icon';
 import { Button, Input } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
+const onglet = (active) => ({
+  flex: 1, padding: '7px 10px', borderRadius: 6, border: 'none', cursor: 'pointer',
+  background: active ? 'var(--surface)' : 'transparent',
+  color: active ? 'var(--ink-1)' : 'var(--ink-2)',
+  fontSize: 12.5, fontWeight: active ? 500 : 400,
+  boxShadow: active ? 'var(--shadow-1)' : 'none',
+});
+
 export default function Login({ onLogin }) {
   const [searchParams] = useSearchParams();
   const [formData, setFormData] = useState({ email: '', password: '' });
@@ -11,6 +19,70 @@ export default function Login({ onLogin }) {
   const [rememberMe, setRememberMe] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  // 🔑 Mode de connexion : 'password' (praticien/admin) ou 'otp' (patient, code par email).
+  const [mode, setMode] = useState('password');
+  const [otpStep, setOtpStep] = useState('email');  // 'email' → 'code'
+  const [otpEmail, setOtpEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpInfo, setOtpInfo] = useState('');       // message d'info (code envoyé / code de test)
+  const [otpLoading, setOtpLoading] = useState(false);
+
+  // 1) Demande d'un code OTP par email (patient)
+  const demanderCode = async (e) => {
+    e.preventDefault();
+    setErrorMsg(''); setOtpInfo(''); setOtpLoading(true);
+    try {
+      const rep = await fetch(`${API_URL}/api/patient/login/request-otp`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: otpEmail }),
+      });
+      const data = await rep.json().catch(() => ({}));
+      if (rep.ok) {
+        setOtpStep('code');
+        // 🧪 Mode test : si le backend n'a pas de SMTP, il renvoie le code directement.
+        if (data.dev_code) {
+          setOtpCode(data.dev_code);
+          setOtpInfo(`Mode test — votre code : ${data.dev_code}`);
+        } else {
+          setOtpInfo("Un code de connexion vient d'être envoyé à votre adresse email.");
+        }
+      } else {
+        setErrorMsg(data.message || "Impossible d'envoyer le code.");
+      }
+    } catch {
+      setErrorMsg("Impossible de contacter le serveur.");
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  // 2) Vérification du code → ouverture de session patient
+  const verifierCode = async (e) => {
+    e.preventDefault();
+    setErrorMsg(''); setOtpLoading(true);
+    try {
+      const rep = await fetch(`${API_URL}/api/patient/login/verify-otp`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: otpEmail, code: otpCode }),
+      });
+      const data = await rep.json().catch(() => ({}));
+      if (rep.ok) {
+        localStorage.setItem('token', data.token);
+        localStorage.setItem('user', JSON.stringify(data.user));
+        onLogin && onLogin();
+        window.location.assign('/');
+      } else {
+        setErrorMsg(data.message || "Code incorrect ou expiré.");
+      }
+    } catch {
+      setErrorMsg("Impossible de contacter le serveur.");
+    } finally {
+      setOtpLoading(false);
+    }
+  };
 
   // 🔗 Cible de redirection post-login : ?next=/abonnement/paiement?... — utilisé
   //    quand l'utilisateur arrive depuis la page publique /abonnement et qu'il a
@@ -75,6 +147,13 @@ export default function Login({ onLogin }) {
             </p>
           </div>
 
+          {/* 🔀 Choix du mode de connexion */}
+          <div style={{ display: 'flex', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8, marginBottom: 24 }}>
+            <button type="button" onClick={() => { setMode('password'); setErrorMsg(''); }} style={onglet(mode === 'password')}>Praticien / Admin</button>
+            <button type="button" onClick={() => { setMode('otp'); setErrorMsg(''); }} style={onglet(mode === 'otp')}>Patient</button>
+          </div>
+
+          {mode === 'password' && (
           <form onSubmit={handleSubmit}>
             <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6, letterSpacing: '-0.005em' }}>
               Email professionnel
@@ -133,6 +212,60 @@ export default function Login({ onLogin }) {
 
             <Button type="submit" size="lg" style={{ width: '100%', height: 44 }}>Se connecter →</Button>
           </form>
+          )}
+
+          {mode === 'otp' && (
+          <form onSubmit={otpStep === 'email' ? demanderCode : verifierCode}>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>
+              Votre adresse email
+            </label>
+            <Input
+              type="email" name="otpEmail" required
+              value={otpEmail} onChange={(e) => setOtpEmail(e.target.value)}
+              placeholder="vous@email.com"
+              leading={<Icon name="mail" size={15} />}
+              disabled={otpStep === 'code'}
+              style={{ height: 42, marginBottom: 18 }}
+            />
+
+            {otpStep === 'code' && (
+              <>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>
+                  Code reçu par email
+                </label>
+                <Input
+                  name="otpCode" required inputMode="numeric"
+                  value={otpCode} onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  leading={<Icon name="lock" size={15} />}
+                  style={{ height: 42, marginBottom: 14, letterSpacing: '0.3em' }}
+                />
+              </>
+            )}
+
+            {otpInfo && (
+              <div style={{ padding: '10px 12px', marginBottom: 16, background: 'var(--accent-bg)', color: 'var(--accent)', border: '1px solid var(--accent-border)', borderRadius: 8, fontSize: 12.5 }}>
+                {otpInfo}
+              </div>
+            )}
+            {errorMsg && (
+              <div style={{ padding: '10px 12px', marginBottom: 16, background: 'var(--danger-bg)', color: 'var(--danger)', border: '1px solid var(--border-2)', borderRadius: 8, fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Icon name="alert" size={14} /> {errorMsg}
+              </div>
+            )}
+
+            <Button type="submit" size="lg" disabled={otpLoading} style={{ width: '100%', height: 44 }}>
+              {otpLoading ? 'Veuillez patienter…' : otpStep === 'email' ? 'Recevoir un code →' : 'Se connecter →'}
+            </Button>
+
+            {otpStep === 'code' && (
+              <button type="button" onClick={() => { setOtpStep('email'); setOtpCode(''); setOtpInfo(''); setErrorMsg(''); }}
+                style={{ marginTop: 14, background: 'none', border: 'none', color: 'var(--accent)', fontSize: 12.5, cursor: 'pointer', fontWeight: 500 }}>
+                ← Changer d'email / renvoyer un code
+              </button>
+            )}
+          </form>
+          )}
 
           <div style={{ marginTop: 32, fontSize: 13, color: 'var(--ink-3)' }}>
             Pas encore de compte ?{' '}

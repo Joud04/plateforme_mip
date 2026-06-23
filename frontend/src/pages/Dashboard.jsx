@@ -11,7 +11,7 @@ import { API_URL } from '../lib/api';
 export default function Dashboard({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
-  const [stats, setStats] = useState({ patientsTotal: 0, stockCritique: 0, totalReferences: 0, totalUnits: 0, docsTotal: 0, docsVerifies: 0 });
+  const [stats, setStats] = useState({ patientsTotal: 0, posesTotal: 0, docsTotal: 0, docsVerifies: 0 });
   const [recentPatients, setRecentPatients] = useState([]);
   const [posesMensuelles, setPosesMensuelles] = useState([]);
   const [topImplants, setTopImplants] = useState([]);
@@ -28,32 +28,30 @@ export default function Dashboard({ onOpenCmdK }) {
       try {
         const token = localStorage.getItem('token');
         const headers = { 'Authorization': `Bearer ${token}` };
-        const [resP, resS, resPoses, resTop, resTrac] = await Promise.all([
+        // 🧹 Le stock et les alertes critiques ne sont plus chargés sur l'accueil
+        //    (déplacés sur la page Gestion Stock pour désencombrer le tableau de bord).
+        const [resP, resPoses, resTop, resTrac] = await Promise.all([
           fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
-          fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/stats/poses-mensuelles`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/stats/top-implants`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/tracabilite`, { credentials: 'include', headers }),
         ]);
         const pData = resP.ok ? await resP.json() : [];
-        const sData = resS.ok ? await resS.json() : [];
         const posesData = resPoses.ok ? await resPoses.json() : [];
         const topData = resTop.ok ? await resTop.json() : [];
         const tracData = resTrac.ok ? await resTrac.json() : [];
 
-        const totalUnits = sData.reduce((sum, item) => sum + (item.quantite_stock || 0), 0);
         const avecDoc = tracData.filter((t) => t.attached_doc_url);
         const docsVerifies = avecDoc.filter((t) => {
           if (!t.doc_verification) return false;
           const v = typeof t.doc_verification === 'string' ? JSON.parse(t.doc_verification) : t.doc_verification;
           return v && (v.status === 'ok' || v.status === 'partial');
         }).length;
+        const posesTotal = posesData.reduce((sum, d) => sum + (d.nombre || 0), 0);
 
         setStats({
           patientsTotal: pData.length,
-          stockCritique: sData.filter((item) => (item.quantite_stock || 0) <= 5).length,
-          totalReferences: sData.length,
-          totalUnits,
+          posesTotal,
           docsTotal: avecDoc.length,
           docsVerifies,
         });
@@ -97,9 +95,9 @@ export default function Dashboard({ onOpenCmdK }) {
       head: [['Indicateur', 'Valeur']],
       body: [
         ['Patients suivis', String(stats.patientsTotal)],
-        ['Références biomatériaux', String(stats.totalReferences)],
-        ['Unités totales en stock', String(stats.totalUnits)],
-        ['Stock critique (≤ 5 unités)', String(stats.stockCritique)],
+        ["Poses d'implants (12 mois)", String(stats.posesTotal)],
+        ['Documents tracés', String(stats.docsTotal)],
+        ['Documents vérifiés OCR', String(stats.docsVerifies)],
       ],
       styles: { fontSize: 10, cellPadding: 3 },
       headStyles: { fillColor: [40, 80, 70], textColor: 255, fontStyle: 'bold' },
@@ -157,7 +155,7 @@ export default function Dashboard({ onOpenCmdK }) {
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 24 }}>
 
         {/* KPI row */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
+        <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
           <KpiCard
             label="Patients suivis"
             value={chargement ? '…' : stats.patientsTotal.toLocaleString('fr-FR')}
@@ -165,17 +163,16 @@ export default function Dashboard({ onOpenCmdK }) {
             trend="up" spark={sparkPoses} icon="users"
           />
           <KpiCard
-            label="Références biomatériaux"
-            value={chargement ? '…' : stats.totalReferences}
-            delta={`${stats.totalUnits} unités`}
-            trend="up" spark={sparkPoses} icon="package"
+            label="Poses (12 mois)"
+            value={chargement ? '…' : stats.posesTotal}
+            delta="implants posés"
+            trend="up" spark={sparkPoses} icon="scan"
           />
           <KpiCard
-            label="Stock critique"
-            value={chargement ? '…' : stats.stockCritique}
-            delta="≤ 5 unités"
-            trend="warn" spark={sparkPoses} icon="alert" tone="warn"
-            onClick={() => navigate('/biomateriaux?filter=critical')}
+            label="Documents tracés"
+            value={chargement ? '…' : stats.docsTotal}
+            delta="dossiers patients"
+            trend="up" spark={sparkPoses} icon="file"
           />
           <KpiCard
             label="Docs vérifiés OCR"
@@ -211,7 +208,7 @@ export default function Dashboard({ onOpenCmdK }) {
         )}
 
         {/* Graphiques d'activité */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16 }}>
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16 }}>
           <Card>
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>12 derniers mois</div>
@@ -258,7 +255,7 @@ export default function Dashboard({ onOpenCmdK }) {
         </div>
 
         {/* Patients récents + Raccourcis */}
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
           <Card padded={false}>
             <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
@@ -312,9 +309,9 @@ export default function Dashboard({ onOpenCmdK }) {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <Stat label="Patients dans la base" value={chargement ? '…' : stats.patientsTotal} />
-              <Stat label="Références biomatériaux" value={chargement ? '…' : stats.totalReferences} />
-              <Stat label="Unités totales en stock" value={chargement ? '…' : stats.totalUnits} />
-              <Stat label="Stock critique" value={chargement ? '…' : stats.stockCritique} tone={stats.stockCritique > 0 ? 'warn' : 'default'} />
+              <Stat label="Poses d'implants (12 mois)" value={chargement ? '…' : stats.posesTotal} />
+              <Stat label="Documents tracés" value={chargement ? '…' : stats.docsTotal} />
+              <Stat label="Documents vérifiés OCR" value={chargement ? '…' : stats.docsVerifies} />
             </div>
           </Card>
         </div>
@@ -328,12 +325,12 @@ export default function Dashboard({ onOpenCmdK }) {
             </div>
             <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>⌘K pour la recherche</span>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderTop: '1px solid var(--border)' }}>
+          <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderTop: '1px solid var(--border)' }}>
             {[
               { label: 'Ajouter patient',     icon: 'users',   action: () => navigate('/ajouter-patient') },
               { label: 'Scanner implant',     icon: 'qr',      action: () => navigate('/scanner-implant') },
               { label: 'Ajouter document',    icon: 'file',    action: () => navigate('/ajouter-documents') },
-              { label: 'Voir biomatériaux',   icon: 'package', action: () => navigate('/biomateriaux') },
+              { label: 'Voir le stock',       icon: 'package', action: () => navigate('/gestion-stock') },
             ].map((q, i) => (
               <button key={i} onClick={q.action} style={{
                 display: 'flex', alignItems: 'center', gap: 12,

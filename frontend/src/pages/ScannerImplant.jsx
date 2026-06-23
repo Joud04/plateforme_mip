@@ -44,7 +44,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
   //    absent du catalogue. Permet au docteur d'ajouter l'implant à son catalogue
   //    ET de l'ajouter à son stock en une seule action.
   const [modeCreation, setModeCreation] = useState(false);
-  const [formNouvelImplant, setFormNouvelImplant] = useState({ reference: '', summary: '' });
+  const [formNouvelImplant, setFormNouvelImplant] = useState({ reference: '', summary: '', marque: '' });
 
   // 🔄 Charge le catalogue une fois pour pouvoir auto-matcher l'implant scanné.
   useEffect(() => {
@@ -107,6 +107,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
     setFormNouvelImplant({
       reference: resultat.champs.reference || '',
       summary: resultat.champs.description || '',
+      marque: resultat.champs.fournisseur || '',
     });
     //    Active le mode création si on a un EAN14 mais qu'il n'est pas catalogué.
     setModeCreation(!implant && !!resultat.champs.ean14);
@@ -137,7 +138,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
     setDonneesScan(null);
     setHorodatageScan(null);
     setFormStock({ f_sysimplant: '', batch_number: '', expiry_date: '', quantity: '1', comment: '' });
-    setFormNouvelImplant({ reference: '', summary: '' });
+    setFormNouvelImplant({ reference: '', summary: '', marque: '' });
     setModeCreation(false);
   };
 
@@ -160,6 +161,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
       body: JSON.stringify({
         reference: formNouvelImplant.reference.trim().slice(0, 30),
         summary: formNouvelImplant.summary.trim().slice(0, 100) || null,
+        marque: formNouvelImplant.marque.trim().slice(0, 100) || null,
         EAN14: ean14,
       }),
     });
@@ -255,7 +257,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
     <div>
       <Header onOpenCmdK={onOpenCmdK} />
       <PageHeader
-        breadcrumbs={['Biomatériaux', 'Scanner réception']}
+        breadcrumbs={['Gestion Stock', 'Scanner réception']}
         title="Scanner un QR code"
         subtitle="Scanne la boîte d'implant pour l'ajouter à ton stock"
         actions={<Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate(-1)}>Retour</Button>}
@@ -413,6 +415,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
                 {implantMatch ? (
                   <div style={{ marginTop: 6, fontSize: 12, color: 'var(--accent)' }}>
                     ✓ Implant reconnu dans le catalogue : <strong>{implantMatch.reference}</strong>
+                    {implantMatch.marque ? <> · marque <strong>{implantMatch.marque}</strong></> : null}
                   </div>
                 ) : donneesScan?.champs?.ean14 ? (
                   <div style={{ marginTop: 6, fontSize: 12, color: 'var(--warn)' }}>
@@ -467,6 +470,15 @@ export default function ScannerImplant({ onOpenCmdK }) {
                       </div>
                     </div>
                     <div style={{ marginBottom: 12 }}>
+                      <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Marque (optionnel)</label>
+                      <Input
+                        value={formNouvelImplant.marque}
+                        onChange={(e) => setFormNouvelImplant({ ...formNouvelImplant, marque: e.target.value })}
+                        placeholder="Ex: Straumann, Nobel…"
+                        maxLength={100}
+                      />
+                    </div>
+                    <div style={{ marginBottom: 12 }}>
                       <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Description (optionnel)</label>
                       <Input
                         value={formNouvelImplant.summary}
@@ -495,7 +507,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
                       <option value="">{catalogueChargement ? 'Chargement…' : '— Choisir un implant —'}</option>
                       {catalogue.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.reference}{c.summary ? ` · ${c.summary.slice(0, 40)}` : ''}
+                          {c.reference}{c.marque ? ` · ${c.marque}` : ''}{c.summary ? ` · ${c.summary.slice(0, 40)}` : ''}
                         </option>
                       ))}
                     </select>

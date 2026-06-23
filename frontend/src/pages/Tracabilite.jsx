@@ -8,6 +8,13 @@ import { Button, Card, Badge, Input, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
+const wfSelectStyle = {
+  width: '100%', padding: '10px 12px',
+  background: 'var(--surface)', color: 'var(--ink-1)',
+  border: '1px solid var(--border-2)', borderRadius: 8,
+  fontSize: 13, height: 38, outline: 'none',
+};
+
 export default function Tracabilite({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
@@ -15,6 +22,12 @@ export default function Tracabilite({ onOpenCmdK }) {
   const [chargement, setChargement] = useState(true);
   const [q, setQ] = useState('');
   const [rechecking, setRechecking] = useState(null); // id de la pose en cours de re-vérif
+
+  // 🔗 Workflow indépendant : relier une référence de stock à un patient (existant ou nouveau).
+  const [stock, setStock] = useState([]);
+  const [patients, setPatients] = useState([]);
+  const [wfImplant, setWfImplant] = useState('');
+  const [wfPatient, setWfPatient] = useState('');
 
   const fetchRegistre = async () => {
     try {
@@ -32,6 +45,35 @@ export default function Tracabilite({ onOpenCmdK }) {
   };
 
   useEffect(() => { fetchRegistre(); }, []);
+
+  // Charge le stock (références reliables) + la liste patients pour le workflow.
+  useEffect(() => {
+    const charger = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        const headers = { 'Authorization': `Bearer ${token}` };
+        const [resStock, resPat] = await Promise.all([
+          fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
+        ]);
+        if (resStock.ok) setStock(await resStock.json());
+        if (resPat.ok) setPatients(await resPat.json());
+      } catch (e) { console.error('Chargement workflow traçabilité', e); }
+    };
+    charger();
+  }, []);
+
+  // Références de stock dédupliquées (une entrée par implant) pour le sélecteur.
+  const implantsStock = Array.from(
+    new Map(stock.filter((s) => s.implant_id).map((s) => [s.implant_id, s])).values()
+  );
+
+  // ▶️ Relier la référence sélectionnée au patient choisi → écran d'enregistrement pré-rempli.
+  const relierAuPatient = () => {
+    if (!wfPatient) { push('Sélectionnez un patient (ou créez-en un).', { tone: 'warn' }); return; }
+    const suffixe = wfImplant ? `&implant=${wfImplant}` : '';
+    navigate(`/ajouter-documents?patient=${wfPatient}${suffixe}`);
+  };
 
   // 🔁 Relancer la vérification OCR. Route choisie selon le type d'entrée (pose ou document).
   const relancerVerif = async (item) => {
@@ -53,7 +95,7 @@ export default function Tracabilite({ onOpenCmdK }) {
       } else {
         push(data.message || "Re-vérification impossible.", { tone: 'danger' });
       }
-    } catch (err) {
+    } catch {
       push("Erreur réseau.", { tone: 'danger' });
     } finally {
       setRechecking(null);
@@ -86,7 +128,7 @@ export default function Tracabilite({ onOpenCmdK }) {
       } else {
         push(data.message || "Suppression impossible.", { tone: 'danger' });
       }
-    } catch (err) {
+    } catch {
       push("Erreur réseau.", { tone: 'danger' });
     }
   };
@@ -172,39 +214,44 @@ export default function Tracabilite({ onOpenCmdK }) {
 
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
 
-        {/* Carte scanner décorative */}
+        {/* 🔗 Module de traçabilité indépendant : relie une référence de STOCK à un patient.
+             Double workflow : patient existant OU création d'un nouveau patient. */}
         <Card>
-          <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 28, alignItems: 'center' }}>
-            <div style={{
-              position: 'relative', aspectRatio: '4/3',
-              background: 'var(--surface-3)',
-              borderRadius: 12, overflow: 'hidden',
-              border: '1px solid var(--border)',
-            }}>
-              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="qr" size={56} stroke="var(--ink-4)" />
-              </div>
-              <div style={{ position: 'absolute', inset: 18, border: '1.5px dashed var(--accent)', borderRadius: 8 }}>
-                <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 1, background: 'var(--accent)', opacity: 0.6 }} />
-              </div>
-              <div style={{ position: 'absolute', top: 10, left: 10, fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', letterSpacing: '0.05em' }}>SCAN · LIVE</div>
-              <div style={{ position: 'absolute', bottom: 10, right: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 6, height: 6, borderRadius: 999, background: 'var(--accent)', animation: 'pulse 1.6s infinite' }} />
-                <span className="mono" style={{ fontSize: 10, color: 'var(--ink-3)' }}>READY</span>
-              </div>
-            </div>
-
+          <div style={{ marginBottom: 6 }}>
+            <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Nouvel événement de traçabilité</div>
+            <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Relier un implant à un patient</div>
+          </div>
+          <p style={{ color: 'var(--ink-3)', fontSize: 13, margin: '0 0 16px', lineHeight: 1.55, maxWidth: 620 }}>
+            Choisissez une référence de votre stock puis le patient concerné. Le patient n'existe pas encore ? Créez son dossier en un clic.
+          </p>
+          <div className="wf-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12, alignItems: 'end' }}>
             <div>
-              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500, marginBottom: 4 }}>Saisie temps réel</div>
-              <div className="serif" style={{ fontSize: 26, fontWeight: 500, letterSpacing: '-0.02em', marginBottom: 8 }}>Scannez l'étiquette UDI</div>
-              <p style={{ color: 'var(--ink-3)', fontSize: 13.5, marginBottom: 18, lineHeight: 1.55, maxWidth: 480 }}>
-                Pointez la caméra sur le code Datamatrix de l'emballage. La référence, le lot et la date de péremption sont reconnus automatiquement et reliés au dossier patient ouvert.
-              </p>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Button leading={<Icon name="qr" size={13} />} onClick={() => navigate('/scanner-implant')}>Activer la caméra</Button>
-                <Button variant="secondary" leading={<Icon name="edit" size={13} />} onClick={() => navigate('/ajouter-documents')}>Saisie manuelle</Button>
-              </div>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Référence de stock</label>
+              <select value={wfImplant} onChange={(e) => setWfImplant(e.target.value)} style={wfSelectStyle}>
+                <option value="">— Choisir un implant —</option>
+                {implantsStock.map((s) => (
+                  <option key={s.implant_id} value={s.implant_id}>
+                    {s.reference_implant}{s.marque ? ` · ${s.marque}` : ''}{s.description ? ` · ${String(s.description).slice(0, 30)}` : ''}
+                  </option>
+                ))}
+              </select>
             </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Patient</label>
+              <select value={wfPatient} onChange={(e) => setWfPatient(e.target.value)} style={wfSelectStyle}>
+                <option value="">— Choisir un patient —</option>
+                {patients.map((p) => (
+                  <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>
+                ))}
+              </select>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button leading={<Icon name="arrow-right" size={13} />} onClick={relierAuPatient}>Relier</Button>
+              <Button variant="secondary" leading={<Icon name="plus" size={13} />} onClick={() => navigate('/ajouter-patient')}>Nouveau patient</Button>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+            <Button variant="ghost" size="sm" leading={<Icon name="qr" size={13} />} onClick={() => navigate('/scanner-implant')}>Scanner une étiquette</Button>
           </div>
         </Card>
 
@@ -217,9 +264,10 @@ export default function Tracabilite({ onOpenCmdK }) {
         </div>
 
         <Card padded={false}>
+          <div className="table-scroll">
           <div style={{
             display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 130px 50px',
-            padding: '12px 20px',
+            padding: '12px 20px', minWidth: 860,
             fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
             borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
           }}>
@@ -243,7 +291,7 @@ export default function Tracabilite({ onOpenCmdK }) {
             return (
               <div key={`${item.kind || 'pose'}-${item.id}-${i}`} style={{
                 display: 'grid', gridTemplateColumns: '110px 1.5fr 80px 1fr 1fr 110px 130px 50px',
-                padding: '14px 20px', fontSize: 13, alignItems: 'center',
+                padding: '14px 20px', fontSize: 13, alignItems: 'center', minWidth: 860,
                 borderBottom: i === filtered.length - 1 ? 'none' : '1px solid var(--border)',
               }}>
                 <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{formatDate(item.date_treatment)}</div>
@@ -305,26 +353,35 @@ export default function Tracabilite({ onOpenCmdK }) {
                   })()}
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'center' }}>
-                  <button
-                    type="button"
-                    onClick={() => supprimerPose(item)}
-                    title={estDoc ? "Supprimer ce document" : "Supprimer cette pose"}
-                    style={{
-                      width: 30, height: 30, borderRadius: 7,
-                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                      background: 'transparent', border: '1px solid var(--border-2)',
-                      color: 'var(--danger)', cursor: 'pointer',
-                      transition: 'background .12s, border-color .12s',
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--danger-bg)'; e.currentTarget.style.borderColor = 'var(--danger)'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'var(--border-2)'; }}
-                  >
-                    <Icon name="trash" size={13} stroke="var(--danger)" />
-                  </button>
+                  {/* 🔒 Documents immuables : pas de suppression. Le bouton n'apparaît que
+                       pour les poses (kind='pose'). Pour un document → cadenas en lecture seule. */}
+                  {estDoc ? (
+                    <span title="Document définitif — non modifiable" style={{ color: 'var(--ink-4)', display: 'inline-flex' }}>
+                      <Icon name="lock" size={13} />
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => supprimerPose(item)}
+                      title="Supprimer cette pose"
+                      style={{
+                        width: 30, height: 30, borderRadius: 7,
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                        background: 'transparent', border: '1px solid var(--border-2)',
+                        color: 'var(--danger)', cursor: 'pointer',
+                        transition: 'background .12s, border-color .12s',
+                      }}
+                      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--danger-bg)'; e.currentTarget.style.borderColor = 'var(--danger)'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'var(--border-2)'; }}
+                    >
+                      <Icon name="trash" size={13} stroke="var(--danger)" />
+                    </button>
+                  )}
                 </div>
               </div>
             );
           })}
+          </div>
         </Card>
       </div>
     </div>

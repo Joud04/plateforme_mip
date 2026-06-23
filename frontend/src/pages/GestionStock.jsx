@@ -1,0 +1,500 @@
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import Header, { PageHeader } from '../components/Header';
+import Icon from '../components/Icon';
+import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { API_URL } from '../lib/api';
+
+// 📦 Page "Gestion Stock" (ex-Biomatériaux) — stock cloisonné par cabinet.
+//    Fonctions : réception de lots (référence existante OU saisie manuelle d'une
+//    nouvelle référence soumise à validation admin), seuil critique personnalisable
+//    par référence, bon de commande PDF.
+const SEUIL_DEFAUT = 5;
+
+export default function GestionStock({ onOpenCmdK }) {
+  const { push } = useToast();
+  const [searchParams] = useSearchParams();
+  const [materiaux, setMateriaux] = useState([]);   // stock du docteur connecté (cloisonné)
+  const [catalogue, setCatalogue] = useState([]);   // catalogue global d'implants (pour la modal)
+  const [chargement, setChargement] = useState(true);
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState(searchParams.get('filter') || 'all');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modeManuel, setModeManuel] = useState(false);
+  const [modalForm, setModalForm] = useState({ f_sysimplant: '', batch_number: '', expiry_date: '', sterilization_date: '', quantity: '', comment: '' });
+  const [manualForm, setManualForm] = useState({ marque: '', nom: '', reference: '', taille: '', diametre: '', longueur: '' });
+  const [modalSaving, setModalSaving] = useState(false);
+  // Édition du seuil critique en ligne : { [implant_id]: valeur }
+  const [seuilEdit, setSeuilEdit] = useState({});
+
+  const charger = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const [resStock, resCat] = await Promise.all([
+        fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers: { 'Authorization': `Bearer ${token}` } }),
+        fetch(`${API_URL}/api/implants/catalog`, { credentials: 'include', headers: { 'Authorization': `Bearer ${token}` } }),
+      ]);
+      if (resStock.ok) setMateriaux(await resStock.json());
+      if (resCat.ok)   setCatalogue(await resCat.json());
+    } catch (erreur) {
+      console.error('Erreur réseau:', erreur);
+    } finally {
+      setChargement(false);
+    }
+  };
+
+  useEffect(() => { charger(); }, []);
+
+  const ouvrirModalLot = (implantPreselected) => {
+    setModeManuel(false);
+    setModalForm({
+      f_sysimplant: implantPreselected?.implant_id || '',
+      batch_number: '', expiry_date: '', sterilization_date: '', quantity: '', comment: '',
+    });
+    setManualForm({ marque: '', nom: '', reference: '', taille: '', diametre: '', longueur: '' });
+    setModalOpen(true);
+  };
+
+  const soumettreLot = async (e) => {
+    e.preventDefault();
+    // Validation commune lot
+    if (!modalForm.batch_number || !modalForm.expiry_date || !modalForm.quantity) {
+      push('Lot, péremption et quantité sont requis.', { tone: 'warn' });
+      return;
+    }
+    setModalSaving(true);
+    try {
+      const token = localStorage.getItem('token');
+      const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` };
+      let implantId = modalForm.f_sysimplant;
+
+      // 🆕 Saisie manuelle : on crée d'abord la référence (en attente de validation admin)
+      if (modeManuel) {
+        if (!manualForm.marque || !manualForm.nom || !manualForm.reference) {
+          push('Marque, nom et référence sont requis pour une saisie manuelle.', { tone: 'warn' });
+          setModalSaving(false);
+          return;
+        }
+        const resImp = await fetch(`${API_URL}/api/implants/manual`, {
+          credentials: 'include', method: 'POST', headers,
+          body: JSON.stringify({
+            reference: manualForm.reference, nom: manualForm.nom, marque: manualForm.marque,
+            taille: manualForm.taille, diametre: manualForm.diametre, longueur: manualForm.longueur,
+          }),
+        });
+        const dataImp = await resImp.json().catch(() => ({}));
+        if (!resImp.ok) {
+          push(dataImp.message || "Création de la référence impossible.", { tone: 'danger' });
+          setModalSaving(false);
+          return;
+        }
+        implantId = dataImp.id;
+        push("Référence créée — en attente de validation par l'administrateur.", { tone: 'success' });
+      } else if (!implantId) {
+        push('Choisissez un implant.', { tone: 'warn' });
+        setModalSaving(false);
+        return;
+      }
+
+      const res = await fetch(`${API_URL}/api/biomateriaux/stock`, {
+        credentials: 'include', method: 'POST', headers,
+        body: JSON.stringify({
+          f_sysimplant: implantId,
+          batch_number: modalForm.batch_number,
+          expiry_date: modalForm.expiry_date,
+          sterilization_date: modalForm.sterilization_date || null,
+          quantity: parseInt(modalForm.quantity, 10),
+          comment: modalForm.comment || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push('Lot enregistré dans votre stock.', { tone: 'success' });
+        setModalOpen(false);
+        charger();
+      } else {
+        push(data.message || "Erreur lors de l'enregistrement.", { tone: 'danger' });
+      }
+    } catch (err) {
+      console.error(err);
+      push("Erreur réseau.", { tone: 'danger' });
+    } finally {
+      setModalSaving(false);
+    }
+  };
+
+  // 🔔 Enregistre un seuil critique personnalisé pour une référence.
+  const enregistrerSeuil = async (implantId) => {
+    const valeur = parseInt(seuilEdit[implantId], 10);
+    if (!Number.isInteger(valeur) || valeur < 0) {
+      push('Seuil invalide.', { tone: 'warn' });
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/biomateriaux/threshold`, {
+        credentials: 'include', method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ f_sysimplant: implantId, min_quantity: valeur }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push('Seuil critique mis à jour.', { tone: 'success' });
+        setSeuilEdit((prev) => { const n = { ...prev }; delete n[implantId]; return n; });
+        charger();
+      } else {
+        push(data.message || "Mise à jour impossible.", { tone: 'danger' });
+      }
+    } catch {
+      push("Erreur réseau.", { tone: 'danger' });
+    }
+  };
+
+  const implantsCatalogue = catalogue.map((c) => ({
+    implant_id: c.id,
+    reference_implant: c.reference,
+    description: c.summary,
+    marque: c.marque,
+    status: c.status,
+  }));
+
+  const formatDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR') : '—');
+  const seuilDe = (m) => (m.seuil_critique != null ? m.seuil_critique : SEUIL_DEFAUT);
+
+  const computeStatus = (m) => {
+    const qty = m.quantite_stock;
+    const seuil = seuilDe(m);
+    if (!qty || qty === 0) return 'rupture';
+    if (qty <= seuil) return 'critical';
+    return 'ok';
+  };
+
+  const totalUnits = materiaux.reduce((sum, m) => sum + (m.quantite_stock || 0), 0);
+  const ruptures = materiaux.filter((m) => computeStatus(m) === 'rupture').length;
+  const critical = materiaux.filter((m) => computeStatus(m) === 'critical').length;
+  const familles = Array.from(new Set(materiaux.map((m) => m.famille).filter(Boolean)));
+
+  const exporterBonCommande = () => {
+    const aRecommander = materiaux.filter((m) => {
+      const status = computeStatus(m);
+      return status === 'critical' || status === 'rupture';
+    });
+    if (aRecommander.length === 0) {
+      push("Aucun produit en stock critique ou en rupture.", { tone: 'success' });
+      return;
+    }
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const userStr = localStorage.getItem('user');
+    const user = userStr ? JSON.parse(userStr) : null;
+    const dateExport = new Date().toLocaleString('fr-FR');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text("Bon de commande — Gestion Stock", 14, 18);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text(`Praticien : ${user?.username || '—'}`, 14, 26);
+    doc.text(`Édité le : ${dateExport}`, 14, 31);
+    doc.text(`Produits à réapprovisionner : ${aRecommander.length}`, 14, 36);
+
+    autoTable(doc, {
+      startY: 44,
+      head: [['Référence', 'Marque', 'Description', 'EAN14', 'Stock actuel', 'Qté commandée']],
+      body: aRecommander.map((m) => [
+        m.reference_implant || '—',
+        m.marque || '—',
+        m.description || '—',
+        m.EAN14 || '—',
+        m.quantite_stock ?? 0,
+        '_______',
+      ]),
+      styles: { fontSize: 9, cellPadding: 2.5 },
+      headStyles: { fillColor: [40, 80, 70], textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [245, 247, 246] },
+    });
+    const finalY = doc.lastAutoTable.finalY + 15;
+    doc.setFontSize(10);
+    doc.text("Signature et tampon du praticien :", 14, finalY);
+    doc.line(14, finalY + 22, 90, finalY + 22);
+    doc.save(`bon-commande-${new Date().toISOString().slice(0, 10)}.pdf`);
+    push(`Bon de commande généré (${aRecommander.length} produit${aRecommander.length > 1 ? 's' : ''}).`, { tone: 'success' });
+  };
+
+  const filtered = materiaux.filter((b) => {
+    const status = computeStatus(b);
+    if (filter === 'critical' && !(status === 'critical' || status === 'rupture')) return false;
+    if (filter === 'rupture' && status !== 'rupture') return false;
+    if (filter !== 'all' && filter !== 'critical' && filter !== 'rupture' && b.famille !== filter) return false;
+    if (!q) return true;
+    const haystack = [b.reference_implant, b.description, b.marque, b.EAN14, b.famille].filter(Boolean).join(' ').toLowerCase();
+    return haystack.includes(q.toLowerCase());
+  });
+
+  return (
+    <div>
+      <Header onOpenCmdK={onOpenCmdK} />
+      <PageHeader
+        title="Gestion Stock"
+        subtitle={`${materiaux.length} référence${materiaux.length > 1 ? 's' : ''} · ${totalUnits} unité${totalUnits > 1 ? 's' : ''} en stock`}
+        breadcrumbs={['Espace clinique', 'Gestion Stock']}
+        actions={
+          <>
+            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => window.location.assign('/scanner-implant')}>Scanner réception</Button>
+            <Button variant="secondary" leading={<Icon name="alert" size={13} />} onClick={exporterBonCommande}>Bon de commande</Button>
+            <Button leading={<Icon name="plus" size={14} />} onClick={() => ouvrirModalLot()}>Recevoir un lot</Button>
+          </>
+        }
+      />
+
+      <div className="page-fade page-pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
+          <MiniStat label="Total références" value={materiaux.length} icon="database" />
+          <MiniStat label="Unités totales" value={totalUnits} icon="box" />
+          <MiniStat label="Stock critique" value={critical} icon="alert" tone="warn" />
+          <MiniStat label="En rupture" value={ruptures} icon="x" tone="danger" />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8, flexWrap: 'wrap' }}>
+            {[
+              { k: 'all',      label: 'Tous',     n: materiaux.length },
+              ...familles.map((f) => ({ k: f, label: f, n: materiaux.filter((m) => m.famille === f).length })),
+              { k: 'critical', label: 'Critique', n: critical + ruptures },
+            ].map((t) => (
+              <button key={t.k} onClick={() => setFilter(t.k)} style={{
+                padding: '5px 12px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                background: filter === t.k ? 'var(--surface)' : 'transparent',
+                color: filter === t.k ? 'var(--ink-1)' : 'var(--ink-2)',
+                fontSize: 12.5, fontWeight: filter === t.k ? 500 : 400,
+                boxShadow: filter === t.k ? 'var(--shadow-1)' : 'none',
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+              }}>
+                {t.label}
+                <span className="num" style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>{t.n}</span>
+              </button>
+            ))}
+          </div>
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Référence, marque, EAN14…" leading={<Icon name="search" size={14} />} style={{ width: 320, maxWidth: '100%' }} />
+        </div>
+
+        <Card padded={false}>
+          <div className="table-scroll">
+          <div className="stock-row" style={{
+            display: 'grid', gridTemplateColumns: '1fr 1fr 2fr 1fr 1fr 150px',
+            padding: '12px 20px', minWidth: 760,
+            fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
+            borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
+          }}>
+            <div>Référence</div>
+            <div>Marque</div>
+            <div>Description</div>
+            <div>Lot · Péremption</div>
+            <div>Seuil critique</div>
+            <div>Stock</div>
+          </div>
+
+          {chargement ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement du stock…</div>
+          ) : filtered.length === 0 ? (
+            <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Aucun résultat trouvé.</div>
+          ) : filtered.map((b, i) => {
+            const status = computeStatus(b);
+            const enEdition = seuilEdit[b.implant_id] !== undefined;
+            return (
+              <div key={i} className="stock-row" style={{
+                display: 'grid', gridTemplateColumns: '1fr 1fr 2fr 1fr 1fr 150px',
+                padding: '14px 20px', fontSize: 13, alignItems: 'center', minWidth: 760,
+                borderBottom: i === filtered.length - 1 ? 'none' : '1px solid var(--border)',
+              }}>
+                <div className="mono" style={{ fontWeight: 500 }}>
+                  {b.reference_implant || '—'}
+                  {b.status === 'pending' && <span style={{ marginLeft: 6 }}><Badge tone="warn">en attente</Badge></span>}
+                </div>
+                <div style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{b.marque || '—'}</div>
+                <div style={{ color: 'var(--ink-2)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.description || '—'}</div>
+                <div>
+                  <div className="mono" style={{ fontSize: 11.5, color: b.lot ? 'var(--ink-2)' : 'var(--ink-4)' }}>{b.lot || 'Pas de lot actif'}</div>
+                  {b.lot && <div className="num" style={{ fontSize: 10.5, color: 'var(--ink-4)' }}>{formatDate(b.peremption)}</div>}
+                </div>
+                <div>
+                  {enEdition ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        type="number" min="0"
+                        value={seuilEdit[b.implant_id]}
+                        onChange={(e) => setSeuilEdit({ ...seuilEdit, [b.implant_id]: e.target.value })}
+                        style={{ width: 56, padding: '4px 6px', border: '1px solid var(--border-2)', borderRadius: 6, fontSize: 12 }}
+                      />
+                      <button onClick={() => enregistrerSeuil(b.implant_id)} title="Enregistrer"
+                        style={{ border: 'none', background: 'var(--accent)', color: '#fff', borderRadius: 6, width: 26, height: 26, cursor: 'pointer' }}>
+                        <Icon name="check" size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setSeuilEdit({ ...seuilEdit, [b.implant_id]: String(seuilDe(b)) })}
+                      style={{ border: '1px solid var(--border-2)', background: 'transparent', borderRadius: 6, padding: '3px 8px', cursor: 'pointer', fontSize: 12, color: 'var(--ink-2)', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                      title="Définir le seuil critique"
+                    >
+                      <span className="num">{seuilDe(b)}</span>
+                      <Icon name="edit" size={11} stroke="var(--ink-3)" />
+                    </button>
+                  )}
+                </div>
+                <div>
+                  {status === 'rupture' && <Badge tone="danger" dot>Rupture</Badge>}
+                  {status === 'critical' && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Badge tone="warn" dot>Critique</Badge>
+                      <span className="num" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{b.quantite_stock}</span>
+                    </div>
+                  )}
+                  {status === 'ok' && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="num" style={{ fontSize: 13, fontWeight: 500 }}>{b.quantite_stock}</span>
+                      <StockBar value={b.quantite_stock} max={32} />
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          </div>
+        </Card>
+      </div>
+
+      {/* 📦 Modal "Recevoir un lot" */}
+      {modalOpen && (
+        <div onClick={() => setModalOpen(false)} style={{
+          position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20,
+        }}>
+          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: '100%', maxHeight: '92vh', overflowY: 'auto' }}>
+            <div style={{ marginBottom: 18 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Réception</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Recevoir un lot</div>
+            </div>
+
+            {/* Toggle référence existante / saisie manuelle */}
+            <div style={{ display: 'flex', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8, marginBottom: 16 }}>
+              <button type="button" onClick={() => setModeManuel(false)} style={toggleStyle(!modeManuel)}>Référence existante</button>
+              <button type="button" onClick={() => setModeManuel(true)} style={toggleStyle(modeManuel)}>Saisie manuelle</button>
+            </div>
+
+            <form onSubmit={soumettreLot}>
+              {modeManuel ? (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                    <Champ label="Marque *"><Input value={manualForm.marque} onChange={(e) => setManualForm({ ...manualForm, marque: e.target.value })} placeholder="Ex: Straumann" required /></Champ>
+                    <Champ label="Nom de l'implant *"><Input value={manualForm.nom} onChange={(e) => setManualForm({ ...manualForm, nom: e.target.value })} placeholder="Ex: BLX Roxolid" required /></Champ>
+                  </div>
+                  <div style={{ marginBottom: 14 }}>
+                    <Champ label="Référence catalogue *"><Input value={manualForm.reference} onChange={(e) => setManualForm({ ...manualForm, reference: e.target.value })} placeholder='Lisible sur l’étiquette ("REF")' maxLength={30} required /></Champ>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 14 }}>
+                    <Champ label="Taille"><Input value={manualForm.taille} onChange={(e) => setManualForm({ ...manualForm, taille: e.target.value })} placeholder="—" /></Champ>
+                    <Champ label="Diamètre"><Input value={manualForm.diametre} onChange={(e) => setManualForm({ ...manualForm, diametre: e.target.value })} placeholder="Ø4.1" /></Champ>
+                    <Champ label="Longueur"><Input value={manualForm.longueur} onChange={(e) => setManualForm({ ...manualForm, longueur: e.target.value })} placeholder="L10" /></Champ>
+                  </div>
+                  <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginBottom: 14, lineHeight: 1.45 }}>
+                    La nouvelle référence sera <strong>soumise à validation</strong> par un administrateur avant d'apparaître dans le catalogue global.
+                  </p>
+                </>
+              ) : (
+                <div style={{ marginBottom: 14 }}>
+                  <Champ label="Implant">
+                    <select
+                      value={modalForm.f_sysimplant}
+                      onChange={(e) => setModalForm({ ...modalForm, f_sysimplant: e.target.value })}
+                      required={!modeManuel}
+                      style={selectStyle}
+                    >
+                      <option value="">— Choisir un implant —</option>
+                      {implantsCatalogue.map((m) => (
+                        <option key={m.implant_id} value={m.implant_id}>
+                          {m.reference_implant}{m.marque ? ` · ${m.marque}` : ''} · {m.description?.slice(0, 30) || ''}{m.status === 'pending' ? ' (en attente)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </Champ>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                <Champ label="N° de lot *"><Input value={modalForm.batch_number} onChange={(e) => setModalForm({ ...modalForm, batch_number: e.target.value })} placeholder="LOT-2026-001" required /></Champ>
+                <Champ label="Date de péremption *"><Input type="date" value={modalForm.expiry_date} onChange={(e) => setModalForm({ ...modalForm, expiry_date: e.target.value })} required /></Champ>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                <Champ label="Date de stérilisation"><Input type="date" value={modalForm.sterilization_date} onChange={(e) => setModalForm({ ...modalForm, sterilization_date: e.target.value })} /></Champ>
+                <Champ label="Quantité *"><Input type="number" min="1" max="10000" value={modalForm.quantity} onChange={(e) => setModalForm({ ...modalForm, quantity: e.target.value })} placeholder="10" required /></Champ>
+              </div>
+              <div style={{ marginBottom: 18 }}>
+                <Champ label="Commentaire (optionnel)"><Input value={modalForm.comment} onChange={(e) => setModalForm({ ...modalForm, comment: e.target.value })} placeholder="Fournisseur, n° BL…" /></Champ>
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>Annuler</Button>
+                <Button type="submit" disabled={modalSaving} leading={<Icon name="check" size={14} />}>
+                  {modalSaving ? 'Enregistrement…' : 'Enregistrer le lot'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const selectStyle = {
+  width: '100%', padding: '10px 12px',
+  background: 'var(--surface)', color: 'var(--ink-1)',
+  border: '1px solid var(--border-2)', borderRadius: 8,
+  fontSize: 13, height: 38, outline: 'none',
+};
+const toggleStyle = (active) => ({
+  flex: 1, padding: '6px 10px', borderRadius: 6, border: 'none', cursor: 'pointer',
+  background: active ? 'var(--surface)' : 'transparent',
+  color: active ? 'var(--ink-1)' : 'var(--ink-2)',
+  fontSize: 12.5, fontWeight: active ? 500 : 400,
+  boxShadow: active ? 'var(--shadow-1)' : 'none',
+});
+
+function Champ({ label, children }) {
+  return (
+    <div>
+      <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function MiniStat({ label, value, icon, tone }) {
+  const colors = { warn: 'var(--warn)', danger: 'var(--danger)' };
+  return (
+    <Card style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div style={{
+        width: 38, height: 38, borderRadius: 9,
+        background: tone === 'warn' ? 'var(--warn-bg)' : tone === 'danger' ? 'var(--danger-bg)' : 'var(--accent-bg)',
+        color: colors[tone] || 'var(--accent)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+      }}>
+        <Icon name={icon} size={16} />
+      </div>
+      <div>
+        <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{label}</div>
+        <div className="num serif" style={{ fontSize: 22, fontWeight: 500, letterSpacing: '-0.01em', marginTop: 2 }}>{value}</div>
+      </div>
+    </Card>
+  );
+}
+
+function StockBar({ value, max }) {
+  const ratio = Math.min(value / max, 1);
+  return (
+    <div style={{ width: 38, height: 4, background: 'var(--surface-3)', borderRadius: 4, overflow: 'hidden' }}>
+      <div style={{ width: `${ratio * 100}%`, height: '100%', background: ratio < 0.25 ? 'var(--warn)' : 'var(--accent)' }} />
+    </div>
+  );
+}

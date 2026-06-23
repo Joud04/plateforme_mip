@@ -10,7 +10,7 @@ import Dashboard from './pages/Dashboard';
 import Patients from './pages/Patients';
 import AddPatient from './pages/AddPatient';
 import PatientList from './pages/PatientList';
-import Biomateriaux from './pages/Biomateriaux';
+import GestionStock from './pages/GestionStock';
 import ScannerImplant from './pages/ScannerImplant';
 import Tracabilite from './pages/Tracabilite';
 import AjouterDocuments from './pages/AjouterDoc';
@@ -157,9 +157,9 @@ function App() {
   return (
     <ToastProvider>
       <Router>
-        <div style={{ display: 'flex', minHeight: '100vh', width: '100%', background: 'var(--bg)' }}>
+        <div className="app-shell" style={{ display: 'flex', minHeight: '100vh', width: '100%', background: 'var(--bg)' }}>
           {!abonnementBloquant && <Sidebar />}
-          <main style={{ flex: 1, minWidth: 0, background: 'var(--bg)', overflowY: 'auto' }}>
+          <main className="app-main" style={{ flex: 1, minWidth: 0, background: 'var(--bg)', overflowY: 'auto' }}>
             {abonnementBloquant ? (
               // 🚫 Bloqué tant que l'abonnement n'est pas actif : seules les pages neutres
               //    et la page d'abonnement sont accessibles.
@@ -179,7 +179,9 @@ function App() {
                 <Route path="/patients" element={<Patients onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/ajouter-patient" element={<AddPatient onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/patients/liste" element={<PatientList onOpenCmdK={() => setCmdkOpen(true)} />} />
-                <Route path="/biomateriaux" element={<Biomateriaux onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/gestion-stock" element={<GestionStock onOpenCmdK={() => setCmdkOpen(true)} />} />
+                {/* Redirection de l'ancienne route /biomateriaux → /gestion-stock (compat liens) */}
+                <Route path="/biomateriaux" element={<Navigate to="/gestion-stock" replace />} />
                 <Route path="/scanner-implant" element={<ScannerImplant onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/tracabilite" element={<Tracabilite onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/ajouter-documents" element={<AjouterDocuments onOpenCmdK={() => setCmdkOpen(true)} />} />

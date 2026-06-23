@@ -17,7 +17,7 @@ export default function Header({ title, subtitle, breadcrumbs, actions, onOpenCm
 
 export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
   return (
-    <div style={{
+    <div className="page-header" style={{
       display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between',
       padding: '24px 32px 20px',
       borderBottom: '1px solid var(--border)',
@@ -38,7 +38,7 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
         <h1 className="serif" style={{ margin: 0, fontSize: 30, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink-1)' }}>{title}</h1>
         {subtitle && <p style={{ margin: '4px 0 0', color: 'var(--ink-3)', fontSize: 13.5 }}>{subtitle}</p>}
       </div>
-      {actions && <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{actions}</div>}
+      {actions && <div className="page-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{actions}</div>}
     </div>
   );
 }
@@ -77,7 +77,7 @@ export function TopBar({ onOpenCmdK }) {
   const initial = user?.username ? user.username.charAt(0).toUpperCase() : 'U';
 
   return (
-    <div style={{
+    <div className="top-bar" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6,
       padding: '10px 32px',
       borderBottom: '1px solid var(--border)',

@@ -65,6 +65,7 @@ export default function AddPatient({ onOpenCmdK }) {
   };
 
   const labelStyle = { display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 };
+  const asterisque = { color: 'var(--danger)', fontWeight: 700 };
   const selectStyle = {
     width: '100%', padding: '10px 12px',
     background: 'var(--surface)', color: 'var(--ink-1)',
@@ -147,7 +148,7 @@ export default function AddPatient({ onOpenCmdK }) {
           <form onSubmit={handleSubmit}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
               <div>
-                <label style={labelStyle}>Civilité</label>
+                <label style={labelStyle}>Civilité / Genre <span style={asterisque}>*</span></label>
                 <select name="civility" value={formData.civility} onChange={handleChange} required style={selectStyle}>
                   <option value="" disabled>Sélectionnez…</option>
                   <option value="1">M.</option>
@@ -162,18 +163,18 @@ export default function AddPatient({ onOpenCmdK }) {
               </div>
 
               <div>
-                <label style={labelStyle}>Nom</label>
+                <label style={labelStyle}>Nom <span style={asterisque}>*</span></label>
                 <Input name="nom" required value={formData.nom} onChange={handleChange} placeholder="Ex: Dupont" />
               </div>
 
               <div>
-                <label style={labelStyle}>Prénom</label>
+                <label style={labelStyle}>Prénom <span style={asterisque}>*</span></label>
                 <Input name="prenom" required value={formData.prenom} onChange={handleChange} placeholder="Ex: Jean" />
               </div>
 
               <div>
-                <label style={labelStyle}>Email</label>
-                <Input type="email" name="email" value={formData.email} onChange={handleChange} placeholder="jean.dupont@email.com" leading={<Icon name="mail" size={14} />} />
+                <label style={labelStyle}>Email <span style={asterisque}>*</span></label>
+                <Input type="email" name="email" required value={formData.email} onChange={handleChange} placeholder="jean.dupont@email.com" leading={<Icon name="mail" size={14} />} />
               </div>
 
               <div>
@@ -182,8 +183,8 @@ export default function AddPatient({ onOpenCmdK }) {
               </div>
 
               <div style={{ gridColumn: '1 / -1' }}>
-                <label style={labelStyle}>Adresse</label>
-                <Input name="adresse" value={formData.adresse} onChange={handleChange} placeholder="12 rue de la Paix" leading={<Icon name="home" size={14} />} />
+                <label style={labelStyle}>Adresse <span style={asterisque}>*</span></label>
+                <Input name="adresse" required value={formData.adresse} onChange={handleChange} placeholder="12 rue de la Paix" leading={<Icon name="home" size={14} />} />
               </div>
 
               <div>

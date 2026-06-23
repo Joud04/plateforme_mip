@@ -185,3 +185,57 @@ a { color: inherit; text-decoration: none; }
 
 /* Compatibilité ancien thème (transition douce) */
 body { display: block; height: auto; overflow: auto; }
+
+/* ============================================================
+   📱 RESPONSIVE — mobile-first via media queries (pas de Tailwind).
+   Les styles inline des pages sont surchargés via !important sur
+   des classes ajoutées aux conteneurs clés (app-shell, sidebar,
+   en-têtes, grilles de cartes, tableaux).
+   ============================================================ */
+
+/* Padding standard du contenu de page (desktop). */
+.page-pad { padding: 32px; }
+
+/* Tableaux larges : défilement horizontal au lieu de déborder l'écran. */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* Tablette : les grilles de statistiques passent en 2 colonnes. */
+@media (max-width: 900px) {
+  .grid-stats { grid-template-columns: repeat(2, 1fr) !important; }
+}
+
+/* Sous 768px : barre latérale → barre de navigation horizontale en haut. */
+@media (max-width: 768px) {
+  .app-shell { flex-direction: column !important; }
+  .app-sidebar {
+    width: 100% !important;
+    height: auto !important;
+    position: static !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--border);
+  }
+  .app-sidebar .sb-nav { flex-direction: row !important; overflow-x: auto; padding: 8px 10px !important; }
+  .app-sidebar .sb-nav > button { width: auto !important; flex-shrink: 0; white-space: nowrap; }
+  .app-sidebar .sb-section { display: none !important; }
+  .app-sidebar .sb-foot { display: none !important; }
+
+  /* En-têtes de page : padding réduit + actions qui passent à la ligne. */
+  .page-header { padding: 16px !important; flex-wrap: wrap !important; gap: 12px !important; }
+  .page-header .page-header-actions { flex-wrap: wrap !important; }
+  .top-bar { padding: 10px 16px !important; }
+
+  /* Contenu des pages : padding réduit. */
+  .page-fade, .page-pad { padding: 16px !important; }
+
+  /* Grilles à deux colonnes → empilées. */
+  .grid-2 { grid-template-columns: 1fr !important; }
+  .grid-quick { grid-template-columns: repeat(2, 1fr) !important; }
+  .wf-grid { grid-template-columns: 1fr !important; }
+}
+
+/* Smartphone étroit : stats sur une seule colonne, titres réduits. */
+@media (max-width: 520px) {
+  .grid-stats { grid-template-columns: 1fr !important; }
+  .grid-quick { grid-template-columns: 1fr !important; }
+  .page-header h1 { font-size: 22px !important; }
+}

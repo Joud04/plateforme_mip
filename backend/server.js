@@ -174,23 +174,31 @@ const schemas = {
         consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
     }),
     invitationPreview: z.object({ token: z.string().min(32).max(200) }),
+    // 🛡️ Champs obligatoires (demande client) : nom, prénom, email, adresse, genre (civility).
     patientCreate: z.object({
-        prenom: z.string().min(1).max(80),
-        nom: z.string().min(1).max(80),
-        email: z.union([z.string().email(), z.literal('')]).optional().nullable(),
-        civility: z.union([z.string(), z.number()]).optional().nullable(),
+        prenom: z.string().min(1, "Prénom requis").max(80),
+        nom: z.string().min(1, "Nom requis").max(80),
+        email: z.string().email("Email invalide").max(120),
+        civility: z.union([z.string(), z.number()]).refine(
+            (v) => v !== undefined && v !== null && String(v).trim() !== '',
+            { message: "Genre requis" }
+        ),
+        adresse: z.string().min(1, "Adresse requise").max(200),
         telephone: z.string().max(40).optional().nullable(),
         date_naissance: z.union([z.string(), z.literal('')]).optional().nullable(),
-        adresse: z.string().max(200).optional().nullable(),
         ville: z.string().max(80).optional().nullable(),
         code_postal: z.string().max(20).optional().nullable(),
     }),
     patientUpdate: z.object({
-        first_name: z.string().max(80).optional().nullable(),
-        last_name: z.string().max(80).optional().nullable(),
-        email: z.union([z.string().email(), z.literal('')]).optional().nullable(),
+        first_name: z.string().min(1, "Prénom requis").max(80),
+        last_name: z.string().min(1, "Nom requis").max(80),
+        email: z.string().email("Email invalide").max(120),
+        address: z.string().min(1, "Adresse requise").max(200),
+        civility: z.union([z.string(), z.number()]).refine(
+            (v) => v !== undefined && v !== null && String(v).trim() !== '',
+            { message: "Genre requis" }
+        ),
         phone: z.string().max(40).optional().nullable(),
-        address: z.string().max(200).optional().nullable(),
         city: z.string().max(80).optional().nullable(),
         zip_code: z.string().max(20).optional().nullable(),
         gender: z.union([z.string(), z.number()]).optional().nullable(),
@@ -200,6 +208,10 @@ const schemas = {
         reference: z.string().min(1).max(100),
         summary: z.string().max(255).optional().nullable(),
         EAN14: z.string().max(20).optional().nullable(),
+        marque: z.string().max(100).optional().nullable(),
+        taille: z.string().max(40).optional().nullable(),
+        diametre: z.string().max(40).optional().nullable(),
+        longueur: z.string().max(40).optional().nullable(),
     }),
     article: z.object({
         title: z.string().min(1).max(255),
@@ -217,6 +229,7 @@ const schemas = {
         f_sysimplant: z.union([z.string(), z.number()]),
         batch_number: z.string().min(1).max(30),
         expiry_date: z.string().min(1).max(20),
+        sterilization_date: z.union([z.string(), z.literal('')]).optional().nullable(),
         quantity: z.union([z.number(), z.string().regex(/^\d+$/)]),
         comment: z.string().max(200).optional().nullable(),
     }),
@@ -291,6 +304,10 @@ const featureFlags = {
     userConsentCgu: false,      // users.consent_cgu_datetime — RGPD (user_consent_cgu.sql)
     doctorSubscription: false,  // doctors.subscription_* (2026-05-29_doctor_subscription.sql)
     paymentMandates: false,     // table payment_mandates (2026-05-29_payment_mandates.sql)
+    implantApproval: false,     // implants.status — workflow de validation admin (2026-06-23)
+    implantExtraFields: false,  // implants.marque/taille/diametre/longueur (2026-06-23)
+    stockSterilization: false,  // implant_allx_stock.sterilization_date (2026-06-23)
+    patientOtp: false,          // table login_otp — connexion patient par code (2026-06-23)
 };
 
 async function detecterColonne(table, colonne) {
@@ -320,6 +337,10 @@ async function detecterTable(table) {
     featureFlags.userConsentCgu        = await detecterColonne('users', 'consent_cgu_datetime');
     featureFlags.doctorSubscription    = await detecterColonne('doctors', 'subscription_status');
     featureFlags.paymentMandates       = await detecterTable('payment_mandates');
+    featureFlags.implantApproval       = await detecterColonne('implants', 'status');
+    featureFlags.implantExtraFields    = await detecterColonne('implants', 'marque');
+    featureFlags.stockSterilization    = await detecterColonne('implant_allx_stock', 'sterilization_date');
+    featureFlags.patientOtp            = await detecterTable('login_otp');
     {
         // Détecte si batch_number est NULLABLE (oui si la migration external_integrations est appliquée)
         try {
@@ -562,16 +583,27 @@ app.get('/api/admin/implants', authenticateToken, isAdmin, async (req, res) => {
     }
 });
 
-// 3. Ajouter un nouvel implant au catalogue global
+// 3. Ajouter un nouvel implant au catalogue global (admin → directement approuvé)
 app.post('/api/admin/implants', authenticateToken, isAdmin, valider(schemas.implantCreate), async (req, res) => {
-    const { reference, summary, EAN14 } = req.body;
+    const { reference, summary, EAN14, marque, taille, diametre, longueur } = req.body;
     try {
-        await pool.query(
-            'INSERT INTO implants (reference, summary, EAN14, f_user_insert, datetime_insert) VALUES (?, ?, ?, ?, NOW())',
-            [reference, summary, EAN14, req.user.id]
-        );
+        if (featureFlags.implantExtraFields) {
+            await pool.query(
+                `INSERT INTO implants (reference, summary, marque, taille, diametre, longueur, EAN14, ${featureFlags.implantApproval ? 'status, ' : ''}f_user_insert, datetime_insert)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ${featureFlags.implantApproval ? "'approved', " : ''}?, NOW())`,
+                [reference, summary, marque || null, taille || null, diametre || null, longueur || null, EAN14, req.user.id]
+            );
+        } else {
+            await pool.query(
+                'INSERT INTO implants (reference, summary, EAN14, f_user_insert, datetime_insert) VALUES (?, ?, ?, ?, NOW())',
+                [reference, summary, EAN14, req.user.id]
+            );
+        }
         res.json({ message: "Nouvel implant ajouté au catalogue avec succès !" });
     } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY') {
+            return res.status(409).json({ message: `Référence "${reference}" déjà utilisée.` });
+        }
         res.status(500).json({ message: "Erreur lors de l'ajout." });
     }
 });
@@ -584,6 +616,61 @@ app.delete('/api/admin/implants/:id', authenticateToken, isAdmin, audit('admin_d
     } catch (error) {
         // L'erreur de clé étrangère (ER_ROW_IS_REFERENCED) se produit si l'implant est déjà utilisé
         res.status(400).json({ message: "Impossible de supprimer cet implant car il a déjà été posé sur des patients." });
+    }
+});
+
+// 5. 🆕 Workflow de validation des implants ajoutés manuellement par les praticiens.
+//    Liste des implants en attente de validation (status='pending').
+app.get('/api/admin/implants/pending', authenticateToken, isAdmin, async (req, res) => {
+    if (!featureFlags.implantApproval) return res.json([]);
+    try {
+        const extra = featureFlags.implantExtraFields ? ', i.marque, i.taille, i.diametre, i.longueur' : '';
+        const [rows] = await pool.query(`
+            SELECT i.id, i.reference, i.summary, i.EAN14, i.status, i.requested_by${extra},
+                   d.first_name AS doctor_first_name, d.last_name AS doctor_last_name,
+                   i.datetime_insert
+            FROM implants i
+            LEFT JOIN doctors d ON i.requested_by = d.id
+            WHERE i.status = 'pending'
+            ORDER BY i.datetime_insert DESC
+        `);
+        res.json(rows);
+    } catch (err) {
+        console.error("Erreur liste implants pending :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// Approuver un implant en attente.
+app.post('/api/admin/implants/:id/approve', authenticateToken, isAdmin, audit('admin_approve_implant', 'implant', req => req.params.id), async (req, res) => {
+    if (!featureFlags.implantApproval) return res.status(503).json({ message: "Workflow indisponible (migration manquante)." });
+    try {
+        const [r] = await pool.query(
+            "UPDATE implants SET status = 'approved', reject_reason = NULL, f_user_update = ?, datetime_update = NOW() WHERE id = ?",
+            [req.user.id, req.params.id]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ message: "Implant introuvable." });
+        res.json({ message: "Implant approuvé et publié au catalogue." });
+    } catch (err) {
+        console.error("Erreur approve implant :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// Rejeter un implant en attente (avec motif optionnel).
+app.post('/api/admin/implants/:id/reject', authenticateToken, isAdmin, audit('admin_reject_implant', 'implant', req => req.params.id), async (req, res) => {
+    if (!featureFlags.implantApproval) return res.status(503).json({ message: "Workflow indisponible (migration manquante)." });
+    const motif = String(req.body?.reason || '').slice(0, 255) || null;
+    try {
+        const [r] = await pool.query(
+            "UPDATE implants SET status = 'rejected', reject_reason = ?, f_user_update = ?, datetime_update = NOW() WHERE id = ?",
+            [motif, req.user.id, req.params.id]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ message: "Implant introuvable." });
+        res.json({ message: "Implant rejeté." });
+    } catch (err) {
+        console.error("Erreur reject implant :", err);
+        res.status(500).json({ message: "Erreur serveur." });
     }
 });
 
@@ -974,8 +1061,35 @@ app.post('/api/admin/subscriptions/:doctorId/cancel', authenticateToken, isAdmin
 app.get('/api/implants/catalog', authenticateToken, requireActiveSubscription, async (req, res) => {
     if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
     try {
+        // 🆕 Champs descriptifs (marque/taille/diamètre/longueur) si la migration est appliquée.
+        const extraSelect = featureFlags.implantExtraFields
+            ? ', i.marque, i.taille, i.diametre, i.longueur'
+            : '';
+        // 🛡️ Workflow de validation : on ne montre que les implants approuvés à tout le monde,
+        //    PLUS les implants en attente ajoutés par le docteur lui-même (pour qu'il puisse
+        //    continuer à travailler avec en attendant la validation admin).
+        let whereStatus = '';
+        const params = [];
+        if (featureFlags.implantApproval) {
+            const statutSelect = ', i.status';
+            if (req.user.f_sysdoctor) {
+                whereStatus = `WHERE (i.status = 'approved' OR (i.status = 'pending' AND i.requested_by = ?))`;
+                params.push(req.user.f_sysdoctor);
+            } else {
+                // Admin : voit tout le catalogue (y compris pending) pour pouvoir le poser/recevoir.
+                whereStatus = '';
+            }
+            const [implants] = await pool.query(`
+                SELECT i.id, i.reference, i.summary, i.EAN14, f.reference AS famille${extraSelect}${statutSelect}
+                FROM implants i
+                LEFT JOIN implant_family f ON i.f_implantfamily = f.id
+                ${whereStatus}
+                ORDER BY i.reference
+            `, params);
+            return res.json(implants);
+        }
         const [implants] = await pool.query(`
-            SELECT i.id, i.reference, i.summary, i.EAN14, f.reference AS famille
+            SELECT i.id, i.reference, i.summary, i.EAN14, f.reference AS famille${extraSelect}
             FROM implants i
             LEFT JOIN implant_family f ON i.f_implantfamily = f.id
             ORDER BY i.reference
@@ -1015,7 +1129,20 @@ app.post('/api/implants/upsert', authenticateToken, requireActiveSubscription, v
         // 2. Création. On suit le pattern de POST /api/admin/implants (colonnes FK
         //    optionnelles laissées à leurs valeurs SQL par défaut) mais on trace
         //    correctement l'auteur via f_user_insert pour l'audit HDS.
-        const [r] = await pool.query(
+        //    🛡️ Workflow validation : un implant créé par un DOCTEUR part en 'pending'
+        //       (validation admin requise). Créé par un admin → 'approved' direct.
+        const estDocteur = !!req.user.f_sysdoctor;
+        let r;
+        if (featureFlags.implantApproval) {
+            const status = estDocteur ? 'pending' : 'approved';
+            const requestedBy = estDocteur ? req.user.f_sysdoctor : null;
+            [r] = await pool.query(
+                'INSERT INTO implants (reference, summary, EAN14, status, requested_by, f_user_insert, datetime_insert) VALUES (?, ?, ?, ?, ?, ?, NOW())',
+                [reference, summary || '', EAN14, status, requestedBy, req.user.id]
+            );
+            return res.status(201).json({ id: r.insertId, reference, summary: summary || '', EAN14, status, created: true });
+        }
+        [r] = await pool.query(
             'INSERT INTO implants (reference, summary, EAN14, f_user_insert, datetime_insert) VALUES (?, ?, ?, ?, NOW())',
             [reference, summary || '', EAN14, req.user.id]
         );
@@ -1036,6 +1163,52 @@ app.post('/api/implants/upsert', authenticateToken, requireActiveSubscription, v
         }
         console.error("Erreur upsert implant :", err);
         res.status(500).json({ message: "Erreur lors de l'enregistrement de l'implant." });
+    }
+});
+
+// 🆕 Création MANUELLE d'une référence d'implant par un praticien (marque, nom, taille,
+//    diamètre, longueur). Part en 'pending' → validation admin requise avant d'apparaître
+//    dans le catalogue global. Le praticien la voit quand même (catalogue : own pending).
+app.post('/api/implants/manual', authenticateToken, requireActiveSubscription, async (req, res) => {
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+    if (!featureFlags.implantExtraFields || !featureFlags.implantApproval) {
+        return res.status(503).json({ message: "Ajout manuel indisponible (migration non appliquée)." });
+    }
+    const reference = String(req.body?.reference || '').trim();
+    const nom = String(req.body?.nom || req.body?.summary || '').trim();
+    const marque = String(req.body?.marque || '').trim();
+    const taille = String(req.body?.taille || '').trim();
+    const diametre = String(req.body?.diametre || '').trim();
+    const longueur = String(req.body?.longueur || '').trim();
+    const EAN14 = String(req.body?.EAN14 || '').trim() || null;
+
+    if (!reference || reference.length > 30) {
+        return res.status(400).json({ message: "Référence requise (≤ 30 caractères)." });
+    }
+    if (!nom || !marque) {
+        return res.status(400).json({ message: "Marque et nom de l'implant requis." });
+    }
+    try {
+        const estDocteur = !!req.user.f_sysdoctor;
+        const status = estDocteur ? 'pending' : 'approved';
+        const requestedBy = estDocteur ? req.user.f_sysdoctor : null;
+        const [r] = await pool.query(
+            `INSERT INTO implants (reference, summary, marque, taille, diametre, longueur, EAN14, status, requested_by, f_user_insert, datetime_insert)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            [reference.slice(0, 30), nom.slice(0, 100), marque.slice(0, 100),
+             taille.slice(0, 40) || null, diametre.slice(0, 40) || null, longueur.slice(0, 40) || null,
+             EAN14, status, requestedBy, req.user.id]
+        );
+        return res.status(201).json({
+            id: r.insertId, reference: reference.slice(0, 30), summary: nom.slice(0, 100),
+            marque, taille, diametre, longueur, EAN14, status, created: true,
+        });
+    } catch (err) {
+        if (err.code === 'ER_DUP_ENTRY') {
+            return res.status(409).json({ message: `Référence "${reference}" déjà utilisée — choisis une référence unique.` });
+        }
+        console.error("Erreur création manuelle implant :", err);
+        return res.status(500).json({ message: "Erreur lors de l'enregistrement de l'implant." });
     }
 });
 
@@ -1649,46 +1822,11 @@ app.delete('/api/poses/:id', authenticateToken, requireActiveSubscription, audit
 });
 
 // 🗑️ Supprimer un document général (table patient_documents).
-app.delete('/api/documents/:id', authenticateToken, requireActiveSubscription, audit('delete_document', 'document', req => req.params.id), async (req, res) => {
-    if (!featureFlags.patientDocuments) return res.status(503).json({ message: "Table indisponible." });
-    const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
-    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
-
-    const docId = parseInt(req.params.id, 10);
-    if (!Number.isInteger(docId)) return res.status(400).json({ message: "Identifiant invalide." });
-
-    try {
-        const [rows] = await pool.query(
-            'SELECT id, f_syspatient, f_sysdoctor, attached_doc_url FROM patient_documents WHERE id = ? LIMIT 1',
-            [docId]
-        );
-        if (rows.length === 0) return res.status(404).json({ message: "Document introuvable." });
-        const docu = rows[0];
-
-        if (sysdoctor && docu.f_sysdoctor !== sysdoctor) {
-            const [link] = await pool.query(
-                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
-                [docu.f_syspatient, sysdoctor]
-            );
-            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
-        }
-
-        if (docu.attached_doc_url && docu.attached_doc_url.startsWith('/uploads/')) {
-            const filename = docu.attached_doc_url.replace('/uploads/', '');
-            if (/^[A-Za-z0-9._-]+$/.test(filename)) {
-                const filePath = path.join(__dirname, 'uploads', filename);
-                fs.unlink(filePath, (err) => {
-                    if (err && err.code !== 'ENOENT') console.warn("Échec suppression fichier :", err.message);
-                });
-            }
-        }
-
-        await pool.query('DELETE FROM patient_documents WHERE id = ?', [docId]);
-        res.json({ message: "Document supprimé." });
-    } catch (err) {
-        console.error("Erreur suppression document :", err);
-        res.status(500).json({ message: "Erreur lors de la suppression." });
-    }
+// 🔒 IMMUTABILITÉ (demande client) : un document ajouté au dossier patient est DÉFINITIF.
+//    Il ne peut être ni modifié ni supprimé — verrouillage côté serveur en plus du masquage
+//    de l'action dans l'UI. La route est conservée pour répondre clairement 403.
+app.delete('/api/documents/:id', authenticateToken, requireActiveSubscription, async (req, res) => {
+    return res.status(403).json({ message: "Les documents ajoutés sont définitifs : ils ne peuvent être ni modifiés ni supprimés." });
 });
 
 // --- RÉCUPÉRER TOUS LES PATIENTS (SÉCURISÉ) ---
@@ -2297,6 +2435,138 @@ app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (
     }
 });
 
+// 🔐 ============================================================
+//    CONNEXION PATIENT PAR CODE (OTP) — sans mot de passe
+//    Le patient saisit son email → reçoit un code à 6 chiffres par email →
+//    le saisit pour ouvrir sa session (cookie httpOnly comme le login classique).
+//    🧪 Si aucun SMTP n'est configuré (GMAIL_* absents), le code est renvoyé dans
+//       la réponse (champ dev_code) afin que la connexion reste possible en
+//       environnement de test/démonstration. En prod avec SMTP, le code part
+//       uniquement par email.
+// ============================================================
+const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
+function genererCodeOTP() {
+    return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+}
+
+app.post('/api/patient/login/request-otp', limiteurAuth, async (req, res) => {
+    if (!featureFlags.patientOtp) {
+        return res.status(503).json({ message: "Connexion par code indisponible (migration non appliquée)." });
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        return res.status(400).json({ message: "Email invalide." });
+    }
+    try {
+        // 🛡️ On ne cible QUE les comptes patients (f_syspatient non NULL).
+        const [users] = await pool.query(
+            'SELECT id, f_syspatient, is_active FROM users WHERE email = ? AND f_syspatient IS NOT NULL LIMIT 1',
+            [email]
+        );
+        // 🛡️ Anti-énumération : réponse identique que le compte existe ou non.
+        const reponseGenerique = { message: "Si un compte patient existe pour cet email, un code vient d'être envoyé." };
+        if (users.length === 0) {
+            return res.json(reponseGenerique);
+        }
+        const u = users[0];
+        if (featureFlags.userIsActive && u.is_active === 0) {
+            return res.status(403).json({ message: "Compte suspendu. Contactez votre praticien." });
+        }
+        const code = genererCodeOTP();
+        const codeHash = hashToken(code);
+        const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+        await pool.query(
+            `INSERT INTO login_otp (f_syspatient, email, code_hash, expires_at, datetime_insert)
+             VALUES (?, ?, ?, ?, NOW())`,
+            [u.f_syspatient, email, codeHash, expiresAt]
+        );
+        const envoye = await envoyerEmail({
+            to: email,
+            subject: "Votre code de connexion — My Implant Passport",
+            html: `
+                <p>Bonjour,</p>
+                <p>Voici votre code de connexion à votre espace patient :</p>
+                <p style="font-size:28px;font-weight:700;letter-spacing:6px;color:#2f6d59;">${code}</p>
+                <p>Ce code est valable 10 minutes. Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.</p>
+                <p style="color:#888;font-size:12px;">Email automatique — merci de ne pas répondre.</p>
+            `,
+        });
+        // 🧪 Mode test UNIQUEMENT : sans SMTP, on renvoie le code pour ne pas bloquer la
+        //    connexion en démonstration. 🔒 Gardé derrière ENABLE_TEST_SIGNUP : sur un prod
+        //    public (flag absent), on NE renvoie JAMAIS le code dans la réponse — sinon
+        //    n'importe qui pourrait se connecter comme n'importe quel patient.
+        const payload = { ...reponseGenerique, otp_sent: envoye };
+        if (!envoye && process.env.ENABLE_TEST_SIGNUP === 'true') {
+            payload.dev_code = code;
+        }
+        return res.json(payload);
+    } catch (err) {
+        console.error("Erreur request-otp :", err);
+        return res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+app.post('/api/patient/login/verify-otp', limiteurAuth, async (req, res) => {
+    if (!featureFlags.patientOtp) {
+        return res.status(503).json({ message: "Connexion par code indisponible (migration non appliquée)." });
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    if (!email || !/^\d{6}$/.test(code)) {
+        return res.status(400).json({ message: "Email ou code invalide." });
+    }
+    try {
+        const [rows] = await pool.query(
+            `SELECT * FROM login_otp
+             WHERE email = ? AND consumed_at IS NULL AND expires_at > NOW()
+             ORDER BY id DESC LIMIT 1`,
+            [email]
+        );
+        if (rows.length === 0) {
+            return res.status(401).json({ message: "Code expiré ou introuvable. Demandez un nouveau code." });
+        }
+        const otp = rows[0];
+        if (otp.attempts >= 5) {
+            return res.status(429).json({ message: "Trop de tentatives. Demandez un nouveau code." });
+        }
+        if (hashToken(code) !== otp.code_hash) {
+            await pool.query('UPDATE login_otp SET attempts = attempts + 1 WHERE id = ?', [otp.id]);
+            return res.status(401).json({ message: "Code incorrect." });
+        }
+        // ✅ Code valide → on le consomme (usage unique).
+        await pool.query('UPDATE login_otp SET consumed_at = NOW() WHERE id = ?', [otp.id]);
+
+        const [users] = await pool.query(
+            'SELECT * FROM users WHERE f_syspatient = ? AND email = ? LIMIT 1',
+            [otp.f_syspatient, email]
+        );
+        if (users.length === 0) {
+            return res.status(401).json({ message: "Compte patient introuvable." });
+        }
+        const user = users[0];
+        if (featureFlags.userIsActive && user.is_active === 0) {
+            return res.status(403).json({ message: "Compte suspendu. Contactez votre praticien." });
+        }
+        const token = jwt.sign(
+            { id: user.id, email: user.email, f_sysdoctor: user.f_sysdoctor, f_syspatient: user.f_syspatient },
+            SECRET_KEY,
+            { expiresIn: '24h' }
+        );
+        res.cookie('token', token, COOKIE_OPTIONS);
+        return res.status(200).json({
+            message: "Connexion réussie",
+            token,
+            user: {
+                id: user.id, username: user.username, email: user.email,
+                f_sysdoctor: user.f_sysdoctor, f_syspatient: user.f_syspatient,
+            },
+        });
+    } catch (err) {
+        console.error("Erreur verify-otp :", err);
+        return res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
 // 🧪 ============================================================
 //    RACCOURCI TESTEURS — création de compte SANS paiement (PHASE DE TEST)
 //    ⚠️ SÉCURITÉ : cet endpoint contourne le mur d'abonnement. Il n'est enregistré
@@ -2424,6 +2694,15 @@ app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async
         //    global" mais matchait à tort les lignes LEFT JOIN sans correspondance,
         //    rendant tout le catalogue visible aux docteurs sans stock.
         const stockDoctorSelect = featureFlags.stockByDoctor ? ',\n                s.f_sysdoctor AS stock_doctor' : '';
+        // 🆕 Champs additionnels (selon migrations appliquées)
+        const marqueSelect = featureFlags.implantExtraFields
+            ? ',\n                i.marque, i.taille, i.diametre, i.longueur'
+            : '';
+        const sterilisationSelect = featureFlags.stockSterilization
+            ? ',\n                s.sterilization_date AS sterilisation'
+            : '';
+        // 🔔 Seuil critique personnalisé : stocké dans implant_doctor_stock.min_quantity (par cabinet).
+        const seuilSelect = ',\n                ids.min_quantity AS seuil_critique';
 
         let sql, params = [];
         if (sysdoctor && featureFlags.stockByDoctor) {
@@ -2437,14 +2716,15 @@ app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async
                     f.reference AS famille,
                     s.batch_number AS lot,
                     s.expiry_date AS peremption,
-                    s.quantity AS quantite_stock${stockDoctorSelect}
+                    s.quantity AS quantite_stock${stockDoctorSelect}${marqueSelect}${sterilisationSelect}${seuilSelect}
                 FROM implant_allx_stock s
                 JOIN implants i ON s.f_sysimplant = i.id
                 LEFT JOIN implant_family f ON i.f_implantfamily = f.id
+                LEFT JOIN implant_doctor_stock ids ON ids.f_sysimplant = i.id AND ids.f_sysdoctor = ?
                 WHERE s.f_sysdoctor = ?
                 ORDER BY i.reference, s.expiry_date
             `;
-            params = [sysdoctor];
+            params = [sysdoctor, sysdoctor];
         } else {
             // Admin (ni f_sysdoctor ni f_syspatient) : LEFT JOIN sans filtre
             //    → voit tout le catalogue + tous les lots de tous les cabinets
@@ -2457,10 +2737,11 @@ app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async
                     f.reference AS famille,
                     s.batch_number AS lot,
                     s.expiry_date AS peremption,
-                    s.quantity AS quantite_stock${stockDoctorSelect}
+                    s.quantity AS quantite_stock${stockDoctorSelect}${marqueSelect}${sterilisationSelect}${seuilSelect}
                 FROM implants i
                 LEFT JOIN implant_family f ON i.f_implantfamily = f.id
                 LEFT JOIN implant_allx_stock s ON s.f_sysimplant = i.id
+                LEFT JOIN implant_doctor_stock ids ON ids.f_sysimplant = i.id AND ids.f_sysdoctor = s.f_sysdoctor
                 ORDER BY i.reference, s.expiry_date
             `;
         }
@@ -2476,8 +2757,9 @@ app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async
 // 📦 Recevoir un lot — ajoute une ligne de stock pour un docteur
 app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription, audit('add_stock', 'implant', req => req.body?.f_sysimplant),
     valider(schemas.stock), async (req, res) => {
-    const { f_sysimplant, batch_number, expiry_date, quantity, comment } = req.body;
+    const { f_sysimplant, batch_number, expiry_date, sterilization_date, quantity, comment } = req.body;
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    const sterilisation = sterilization_date && String(sterilization_date).trim() ? sterilization_date : null;
 
     if (syspatient) return res.status(403).json({ message: "Accès refusé." });
     if (!sysdoctor) return res.status(400).json({ message: "La réception de stock se fait depuis un compte praticien." });
@@ -2528,22 +2810,48 @@ app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription
             }
         }
 
-        const sql = featureFlags.stockByDoctor
-            ? `INSERT INTO implant_allx_stock
-                 (date, f_sysimplant, batch_number, expiry_date, f_sysdoctor, quantity, comment, f_user_insert, datetime_insert)
-               VALUES (CURDATE(), ?, ?, ?, ?, ?, ?, ?, NOW())`
-            : `INSERT INTO implant_allx_stock
-                 (date, f_sysimplant, batch_number, expiry_date, quantity, comment, f_user_insert, datetime_insert)
-               VALUES (CURDATE(), ?, ?, ?, ?, ?, ?, NOW())`;
+        // 🧱 Construction dynamique des colonnes selon les migrations appliquées
+        //    (f_sysdoctor = cloisonnement cabinet, sterilization_date = stérilisation).
+        const cols = ['date', 'f_sysimplant', 'batch_number', 'expiry_date'];
+        const vals = ['CURDATE()', '?', '?', '?'];
+        const params = [f_sysimplant, batch_number, expiry_date];
+        if (featureFlags.stockSterilization) { cols.push('sterilization_date'); vals.push('?'); params.push(sterilisation); }
+        if (featureFlags.stockByDoctor)      { cols.push('f_sysdoctor');        vals.push('?'); params.push(sysdoctor); }
+        cols.push('quantity', 'comment', 'f_user_insert', 'datetime_insert');
+        vals.push('?', '?', '?', 'NOW()');
+        params.push(qty, comment || null, userId);
 
-        const params = featureFlags.stockByDoctor
-            ? [f_sysimplant, batch_number, expiry_date, sysdoctor, qty, comment || null, userId]
-            : [f_sysimplant, batch_number, expiry_date, qty, comment || null, userId];
-
+        const sql = `INSERT INTO implant_allx_stock (${cols.join(', ')}) VALUES (${vals.join(', ')})`;
         const [r] = await pool.query(sql, params);
         res.status(201).json({ message: "Lot enregistré.", id: r.insertId, consolidated: false });
     } catch (err) {
         console.error("Erreur add_stock :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// 🔔 Seuil critique personnalisé par référence (par cabinet) — demande client.
+//    Stocké dans implant_doctor_stock.min_quantity (clé unique f_sysimplant + f_sysdoctor).
+app.post('/api/biomateriaux/threshold', authenticateToken, requireActiveSubscription, async (req, res) => {
+    const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+    if (!sysdoctor) return res.status(400).json({ message: "Réservé aux praticiens." });
+    const implantId = parseInt(req.body?.f_sysimplant, 10);
+    const seuil = parseInt(req.body?.min_quantity, 10);
+    if (!Number.isInteger(implantId)) return res.status(400).json({ message: "Implant invalide." });
+    if (!Number.isInteger(seuil) || seuil < 0 || seuil > 100000) {
+        return res.status(400).json({ message: "Seuil invalide (0 à 100000)." });
+    }
+    try {
+        await pool.query(
+            `INSERT INTO implant_doctor_stock (f_sysimplant, f_sysdoctor, min_quantity)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE min_quantity = VALUES(min_quantity)`,
+            [implantId, sysdoctor, seuil]
+        );
+        res.json({ message: "Seuil critique mis à jour.", f_sysimplant: implantId, min_quantity: seuil });
+    } catch (err) {
+        console.error("Erreur seuil critique :", err);
         res.status(500).json({ message: "Erreur serveur." });
     }
 });
@@ -3080,14 +3388,17 @@ app.put('/api/patients/:id', authenticateToken, requireActiveSubscription, audit
             }
         }
 
+        const civilityNum = data.civility ? parseInt(data.civility, 10) : 1;
+        const dateBirth = data.date_birth && String(data.date_birth).trim() ? data.date_birth : null;
+
         const sql = `UPDATE patients SET
-            first_name = ?, last_name = ?, email = ?, phone = ?,
+            first_name = ?, last_name = ?, email = ?, civility = ?, phone = ?,
             address = ?, city = ?, zip_code = ?, gender = ?, date_birth = ?
             WHERE id = ?`;
 
         await pool.query(sql, [
-            data.first_name, data.last_name, data.email, data.phone,
-            data.address, data.city, data.zip_code, data.gender, data.date_birth, id
+            data.first_name, data.last_name, data.email, civilityNum, data.phone || null,
+            data.address, data.city || null, data.zip_code || null, data.gender ?? null, dateBirth, id
         ]);
         res.json({ message: "Patient mis à jour" });
     } catch (error) {

@@ -27,7 +27,7 @@ npm run preview    # serveur statique du build
 ## Architecture
 
 - **`backend/server.js`** : tous les endpoints REST, middleware `authenticateToken` (JWT), uploads dans `backend/uploads/`.
-- **`frontend/src/pages/*`** : une page = une route (`Dashboard`, `Patients`, `PatientDetail`, `Biomateriaux`, `ScannerImplant`, `Tracabilite`, `AjouterDoc`, `PatientPortal`, `Profile`, `Settings`, `AdminPanel`, `Login`, `Register`, `ForgotPassword`, `ResetPassword`).
+- **`frontend/src/pages/*`** : une page = une route (`Dashboard`, `Patients`, `PatientDetail`, `GestionStock` (ex-`Biomateriaux`, route `/gestion-stock`), `ScannerImplant`, `Tracabilite`, `AjouterDoc`, `PatientPortal`, `Profile`, `Settings`, `AdminPanel`, `Login`, `Register`, `ForgotPassword`, `ResetPassword`).
 - **`frontend/src/components/*`** : `Header`, `Sidebar`, `CmdK`, `Icon`, `primitives`.
 
 ## Rôles & authentification

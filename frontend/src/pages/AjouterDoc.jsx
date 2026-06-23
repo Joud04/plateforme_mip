@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, useToast } from '../components/primitives';
@@ -9,10 +9,16 @@ import { API_URL } from '../lib/api';
 export default function AjouterDocuments({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
+  const [searchParams] = useSearchParams();
+  // 🔗 Contexte patient : si on arrive depuis une fiche patient (?patient=ID), le
+  //    dossier est pré-sélectionné et verrouillé (pas de re-sélection manuelle).
+  const patientParam = searchParams.get('patient') || '';
   const [patients, setPatients] = useState([]);
   const [implants, setImplants] = useState([]);
+  // 🔒 Modal de double validation (immutabilité des documents).
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [formData, setFormData] = useState({
-    id_patient: '',
+    id_patient: patientParam,
     type_document: 'Certificat de Lot',
     // Champs de la pose à créer
     f_sysimplant: '',
@@ -77,6 +83,24 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     charger();
   }, []);
 
+  // 🔗 Pré-sélection d'un implant depuis le module Traçabilité (?implant=ID) :
+  //    on bascule en "Fiche de Pose" et on pré-remplit lot/péremption depuis le stock.
+  useEffect(() => {
+    const impParam = searchParams.get('implant');
+    if (!impParam || implants.length === 0) return;
+    const imp = implants.find((m) => String(m.implant_id) === String(impParam));
+    if (!imp) return;
+    setFormData((prev) => ({
+      ...prev,
+      type_document: 'Fiche de Pose',
+      f_sysimplant: String(imp.implant_id),
+      batch_number: imp.lot || prev.batch_number,
+      expiry_date: imp.peremption ? String(imp.peremption).slice(0, 10) : prev.expiry_date,
+    }));
+    setImplantQuery(`${imp.reference_implant} · ${(imp.description || '').slice(0, 40)}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [implants]);
+
   // 🪄 Quand on choisit un implant, pré-remplir n° de lot et date de péremption depuis le stock (si dispo).
   const onImplantChange = (id) => {
     const imp = implants.find((m) => String(m.implant_id) === String(id));
@@ -115,7 +139,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
   //    Autres types = document général attaché au dossier patient (champs implant masqués).
   const requiertChampsImplant = formData.type_document === 'Fiche de Pose';
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if (!fichier) {
       push('Veuillez sélectionner un fichier', { tone: 'warn' });
@@ -131,6 +155,12 @@ export default function AjouterDocuments({ onOpenCmdK }) {
         return;
       }
     }
+    // 🔒 Double validation : l'enregistrement est définitif (document immuable).
+    setConfirmOpen(true);
+  };
+
+  const envoyerDocument = async () => {
+    setConfirmOpen(false);
     setIsUploading(true);
 
     const data = new FormData();
@@ -231,12 +261,17 @@ export default function AjouterDocuments({ onOpenCmdK }) {
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: 18 }}>
               <label style={labelStyle}>Patient concerné</label>
-              <select value={formData.id_patient} onChange={(e) => setFormData({ ...formData, id_patient: e.target.value })} required style={selectStyle}>
+              <select value={formData.id_patient} onChange={(e) => setFormData({ ...formData, id_patient: e.target.value })} required disabled={!!patientParam} style={{ ...selectStyle, ...(patientParam ? { background: 'var(--surface-3)', cursor: 'not-allowed' } : {}) }}>
                 <option value="">— Sélectionner un patient —</option>
                 {patients.map((p) => (
                   <option key={p.id} value={p.id}>{p.first_name} {p.last_name}</option>
                 ))}
               </select>
+              {patientParam && (
+                <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>
+                  Patient pré-sélectionné depuis sa fiche — le document lui sera automatiquement rattaché.
+                </p>
+              )}
             </div>
 
             <div style={{ marginBottom: 18 }}>
@@ -334,7 +369,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
               </div>
               {implants.length === 0 && (
                 <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>
-                  Aucun implant dans votre catalogue. Ajoutez d'abord un lot depuis la page Biomatériaux.
+                  Aucun implant dans votre catalogue. Ajoutez d'abord un lot depuis la page Gestion Stock.
                 </p>
               )}
             </div>
@@ -418,6 +453,38 @@ export default function AjouterDocuments({ onOpenCmdK }) {
           </form>
         </Card>
       </div>
+
+      {/* 🔒 Modal de double validation — document immuable après enregistrement */}
+      {confirmOpen && (
+        <div onClick={() => setConfirmOpen(false)} style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20,
+        }}>
+          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480, width: '100%' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, marginBottom: 16 }}>
+              <div style={{
+                width: 40, height: 40, borderRadius: 10, flexShrink: 0,
+                background: 'var(--warn-bg)', color: 'var(--warn)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <Icon name="alert" size={20} />
+              </div>
+              <div>
+                <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginBottom: 6 }}>Confirmer l'enregistrement</div>
+                <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: 0, lineHeight: 1.55 }}>
+                  Êtes-vous sûr de valider ? Les documents ajoutés ne seront plus modifiables ni ne pourront être supprimés.
+                </p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <Button type="button" variant="secondary" onClick={() => setConfirmOpen(false)} disabled={isUploading}>Annuler</Button>
+              <Button type="button" onClick={envoyerDocument} disabled={isUploading} leading={<Icon name="check" size={14} />}>
+                {isUploading ? 'Envoi en cours…' : 'Valider définitivement'}
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

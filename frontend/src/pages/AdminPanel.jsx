@@ -12,8 +12,9 @@ export default function AdminPanel({ onOpenCmdK }) {
   const [activeTab, setActiveTab] = useState('utilisateurs');
   const [users, setUsers] = useState([]);
   const [implants, setImplants] = useState([]);
+  const [pendingImplants, setPendingImplants] = useState([]);
   const [tickets, setTickets] = useState([]);
-  const [newImplant, setNewImplant] = useState({ reference: '', summary: '', EAN14: '' });
+  const [newImplant, setNewImplant] = useState({ reference: '', summary: '', marque: '', taille: '', diametre: '', longueur: '', EAN14: '' });
   const [loading, setLoading] = useState(true);
   const [responseDraft, setResponseDraft] = useState({});  // { ticketId: 'texte de réponse' }
 
@@ -23,9 +24,10 @@ export default function AdminPanel({ onOpenCmdK }) {
       const token = localStorage.getItem('token');
       const headers = { 'Authorization': `Bearer ${token}` };
 
-      const [resUsers, resImplants, resTickets] = await Promise.all([
+      const [resUsers, resImplants, resPending, resTickets] = await Promise.all([
         fetch(`${API_URL}/api/admin/users`, { credentials: 'include', headers }),
         fetch(`${API_URL}/api/admin/implants`, { credentials: 'include', headers }),
+        fetch(`${API_URL}/api/admin/implants/pending`, { credentials: 'include', headers }),
         fetch(`${API_URL}/api/admin/tickets`, { credentials: 'include', headers }),
       ]);
 
@@ -35,6 +37,8 @@ export default function AdminPanel({ onOpenCmdK }) {
       } else {
         push('Accès refusé. Droits administrateur requis.', { tone: 'danger' });
       }
+      // Implants en attente de validation (workflow biocompatibilité)
+      if (resPending.ok) setPendingImplants(await resPending.json());
       // Tickets : route 503 si migration tickets non appliquée — silencieux
       if (resTickets.ok) setTickets(await resTickets.json());
     } catch (err) {
@@ -82,8 +86,32 @@ export default function AdminPanel({ onOpenCmdK }) {
 
       if (res.ok) {
         push('Implant ajouté au catalogue', { tone: 'success' });
-        setNewImplant({ reference: '', summary: '', EAN14: '' });
+        setNewImplant({ reference: '', summary: '', marque: '', taille: '', diametre: '', longueur: '', EAN14: '' });
         fetchAdminData();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        push(d.message || "Ajout impossible.", { tone: 'danger' });
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  // ✅ Validation des implants ajoutés manuellement par les praticiens
+  const validerImplant = async (id, action, reason) => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/admin/implants/${id}/${action}`, {
+        credentials: 'include', method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify(action === 'reject' ? { reason: reason || '' } : {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push(data.message || (action === 'approve' ? 'Implant approuvé.' : 'Implant rejeté.'), { tone: 'success' });
+        fetchAdminData();
+      } else {
+        push(data.message || "Action impossible.", { tone: 'danger' });
       }
     } catch (err) {
       console.error(err);
@@ -152,7 +180,7 @@ export default function AdminPanel({ onOpenCmdK }) {
       />
 
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+        <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
           <MiniStat label="Utilisateurs totaux" value={users.length} icon="users" />
           <MiniStat label="Docteurs inscrits" value={users.filter((u) => u.role === 'Docteur').length} icon="shield-check" />
           <MiniStat label="Catalogue d'implants" value={implants.length} icon="database" />
@@ -162,6 +190,7 @@ export default function AdminPanel({ onOpenCmdK }) {
           {[
             { k: 'utilisateurs', label: 'Comptes utilisateurs', icon: 'users' },
             { k: 'catalogue',    label: 'Catalogue global',     icon: 'database' },
+            { k: 'validations',  label: `Validations${pendingImplants.length>0 ? ' ('+pendingImplants.length+')' : ''}`, icon: 'shield-check' },
             { k: 'tickets',      label: `Tickets${tickets.filter(t=>t.status==='ouvert').length>0 ? ' ('+tickets.filter(t=>t.status==='ouvert').length+')' : ''}`, icon: 'help' },
           ].map((t) => (
             <button key={t.k} onClick={() => setActiveTab(t.k)} style={{
@@ -180,6 +209,45 @@ export default function AdminPanel({ onOpenCmdK }) {
 
         {loading ? (
           <Card style={{ padding: 60, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement des données…</Card>
+        ) : activeTab === 'validations' ? (
+          <Card padded={false}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
+              <div className="serif" style={{ fontSize: 18, fontWeight: 500 }}>Implants en attente de validation</div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 2 }}>
+                Références ajoutées manuellement par les praticiens — à approuver ou rejeter avant publication au catalogue.
+              </div>
+            </div>
+            {pendingImplants.length === 0 ? (
+              <div style={{ padding: 50, textAlign: 'center', color: 'var(--ink-3)' }}>Aucun implant en attente. ✓</div>
+            ) : pendingImplants.map((imp, i) => (
+              <div key={imp.id} style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                padding: '14px 20px', borderBottom: i === pendingImplants.length - 1 ? 'none' : '1px solid var(--border)',
+              }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 500 }}>
+                    <span className="mono">{imp.reference}</span>
+                    {imp.marque ? <span style={{ color: 'var(--ink-2)' }}> · {imp.marque}</span> : null}
+                    {imp.summary ? <span style={{ color: 'var(--ink-3)' }}> · {imp.summary}</span> : null}
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 2 }}>
+                    {[imp.taille && `Taille ${imp.taille}`, imp.diametre && `Ø ${imp.diametre}`, imp.longueur && `L ${imp.longueur}`, imp.EAN14 && `EAN ${imp.EAN14}`].filter(Boolean).join(' · ') || '—'}
+                    {(imp.doctor_first_name || imp.doctor_last_name) && (
+                      <> · demandé par {imp.doctor_first_name || ''} {imp.doctor_last_name || ''}</>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                  <Button size="sm" leading={<Icon name="check" size={12} />} onClick={() => validerImplant(imp.id, 'approve')}>Approuver</Button>
+                  <Button size="sm" variant="danger" leading={<Icon name="x" size={12} />} onClick={() => {
+                    const reason = window.prompt("Motif du rejet (optionnel) :", '');
+                    if (reason === null) return; // annulé
+                    validerImplant(imp.id, 'reject', reason);
+                  }}>Rejeter</Button>
+                </div>
+              </div>
+            ))}
+          </Card>
         ) : activeTab === 'tickets' ? (
           <Card padded={false}>
             {tickets.length === 0 ? (
@@ -290,7 +358,7 @@ export default function AdminPanel({ onOpenCmdK }) {
             })}
           </Card>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 16 }}>
+          <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 16 }}>
             <Card>
               <div style={{ marginBottom: 14 }}>
                 <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Catalogue</div>
@@ -302,8 +370,26 @@ export default function AdminPanel({ onOpenCmdK }) {
                   <Input required value={newImplant.reference} onChange={(e) => setNewImplant({ ...newImplant, reference: e.target.value })} placeholder="Ex: NC1234" />
                 </div>
                 <div style={{ marginBottom: 12 }}>
-                  <label style={labelStyle}>Description</label>
+                  <label style={labelStyle}>Description / Nom</label>
                   <Input required value={newImplant.summary} onChange={(e) => setNewImplant({ ...newImplant, summary: e.target.value })} placeholder="Implant Ø3.5 L10mm" />
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <label style={labelStyle}>Marque</label>
+                  <Input value={newImplant.marque} onChange={(e) => setNewImplant({ ...newImplant, marque: e.target.value })} placeholder="Ex: Straumann" />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
+                  <div>
+                    <label style={labelStyle}>Taille</label>
+                    <Input value={newImplant.taille} onChange={(e) => setNewImplant({ ...newImplant, taille: e.target.value })} placeholder="—" />
+                  </div>
+                  <div>
+                    <label style={labelStyle}>Diamètre</label>
+                    <Input value={newImplant.diametre} onChange={(e) => setNewImplant({ ...newImplant, diametre: e.target.value })} placeholder="Ø4.1" />
+                  </div>
+                  <div>
+                    <label style={labelStyle}>Longueur</label>
+                    <Input value={newImplant.longueur} onChange={(e) => setNewImplant({ ...newImplant, longueur: e.target.value })} placeholder="L10" />
+                  </div>
                 </div>
                 <div style={{ marginBottom: 18 }}>
                   <label style={labelStyle}>Code EAN14</label>
@@ -314,13 +400,14 @@ export default function AdminPanel({ onOpenCmdK }) {
             </Card>
 
             <Card padded={false}>
-              <div style={{
-                display: 'grid', gridTemplateColumns: '1fr 2fr 1fr 60px',
+              <div className="table-scroll-inner" style={{
+                display: 'grid', gridTemplateColumns: '1fr 1fr 2fr 1fr 60px',
                 padding: '12px 20px',
                 fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
                 borderBottom: '1px solid var(--border)', background: 'var(--surface-2)',
               }}>
                 <div>Référence</div>
+                <div>Marque</div>
                 <div>Description</div>
                 <div>EAN14</div>
                 <div></div>
@@ -329,11 +416,12 @@ export default function AdminPanel({ onOpenCmdK }) {
                 <div style={{ padding: 40, textAlign: 'center', color: 'var(--ink-3)' }}>Catalogue vide.</div>
               ) : implants.map((imp, i) => (
                 <div key={imp.id} style={{
-                  display: 'grid', gridTemplateColumns: '1fr 2fr 1fr 60px',
+                  display: 'grid', gridTemplateColumns: '1fr 1fr 2fr 1fr 60px',
                   padding: '14px 20px', fontSize: 13, alignItems: 'center',
                   borderBottom: i === implants.length - 1 ? 'none' : '1px solid var(--border)',
                 }}>
                   <div className="mono" style={{ fontWeight: 500 }}>{imp.reference}</div>
+                  <div style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{imp.marque || '—'}</div>
                   <div style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{imp.summary}</div>
                   <div className="mono" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{imp.EAN14 || '—'}</div>
                   <div>

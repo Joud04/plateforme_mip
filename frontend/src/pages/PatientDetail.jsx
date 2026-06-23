@@ -21,6 +21,14 @@ export default function PatientDetail({ onOpenCmdK }) {
   const [selectionDocs, setSelectionDocs] = useState(new Set());
   const [exportEnCours, setExportEnCours] = useState(false);
 
+  const asterisque = { color: 'var(--danger)', fontWeight: 700 };
+  const selectStyle = {
+    width: '100%', padding: '8px 12px',
+    background: 'var(--surface)', color: 'var(--ink-1)',
+    border: '1px solid var(--border-2)', borderRadius: 8,
+    fontSize: 13, outline: 'none', height: 36,
+  };
+
   useEffect(() => {
     const fetchDetail = async () => {
       try {
@@ -42,6 +50,7 @@ export default function PatientDetail({ onOpenCmdK }) {
             first_name: data.first_name || data.prenom || '',
             last_name: data.last_name || data.nom || '',
             email: data.email || '',
+            civility: data.civility != null ? String(data.civility) : '',
             phone: data.phone || data.telephone || '',
             address: data.address || '',
             city: data.city || '',
@@ -158,12 +167,13 @@ export default function PatientDetail({ onOpenCmdK }) {
             {!isEditing ? (
               <Button variant="secondary" leading={<Icon name="edit" size={13} />} onClick={() => setIsEditing(true)}>Modifier</Button>
             ) : null}
-            <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-documents')}>Nouveau document</Button>
+            {/* 🔗 Contexte patient : le dossier courant est pré-lié à l'upload (pas de re-sélection). */}
+            <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate(`/ajouter-documents?patient=${id}`)}>Nouveau document</Button>
           </>
         }
       />
 
-      <div className="page-fade" style={{ padding: 32, display: 'grid', gridTemplateColumns: '1fr 320px', gap: 16 }}>
+      <div className="page-fade grid-2" style={{ padding: 32, display: 'grid', gridTemplateColumns: '1fr 320px', gap: 16 }}>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Card padded={false}>
@@ -231,17 +241,25 @@ export default function PatientDetail({ onOpenCmdK }) {
               </div>
               <form onSubmit={handleSave}>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
-                  <FormField label="Prénom"><Input name="first_name" value={formData.first_name} onChange={handleChange} required /></FormField>
-                  <FormField label="Nom"><Input name="last_name" value={formData.last_name} onChange={handleChange} required /></FormField>
+                  <FormField label={<>Prénom <span style={asterisque}>*</span></>}><Input name="first_name" value={formData.first_name} onChange={handleChange} required /></FormField>
+                  <FormField label={<>Nom <span style={asterisque}>*</span></>}><Input name="last_name" value={formData.last_name} onChange={handleChange} required /></FormField>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
-                  <FormField label="Email"><Input type="email" name="email" value={formData.email} onChange={handleChange} /></FormField>
-                  <FormField label="Téléphone"><Input name="phone" value={formData.phone} onChange={handleChange} /></FormField>
+                  <FormField label={<>Email <span style={asterisque}>*</span></>}><Input type="email" name="email" value={formData.email} onChange={handleChange} required /></FormField>
+                  <FormField label={<>Civilité / Genre <span style={asterisque}>*</span></>}>
+                    <select name="civility" value={formData.civility} onChange={handleChange} required style={selectStyle}>
+                      <option value="" disabled>Sélectionnez…</option>
+                      <option value="1">M.</option>
+                      <option value="3">Mme</option>
+                      <option value="2">Autre</option>
+                    </select>
+                  </FormField>
                 </div>
-                <div style={{ marginBottom: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
+                  <FormField label="Téléphone"><Input name="phone" value={formData.phone} onChange={handleChange} /></FormField>
                   <FormField label="Date de naissance"><Input type="date" name="date_birth" value={formData.date_birth} onChange={handleChange} /></FormField>
                 </div>
-                <FormField label="Adresse"><Input name="address" value={formData.address} onChange={handleChange} /></FormField>
+                <FormField label={<>Adresse <span style={asterisque}>*</span></>}><Input name="address" value={formData.address} onChange={handleChange} required /></FormField>
                 <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
                   <Button type="submit">Enregistrer</Button>
                   <Button type="button" variant="secondary" onClick={() => setIsEditing(false)}>Annuler</Button>
