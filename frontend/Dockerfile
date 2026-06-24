@@ -12,6 +12,10 @@ COPY . .
 # VITE_API_URL surchargeable si l'API est sur un autre domaine (laisser vide par défaut).
 ARG VITE_API_URL=
 ENV VITE_API_URL=$VITE_API_URL
+# 🧪 Raccourcis testeurs (3-clics titre abonnement + "accès testeur"). VIDE par défaut
+#    → désactivé en prod. À ne passer à "true" QUE pour un build de test/staging.
+ARG VITE_ENABLE_TEST_SHORTCUTS=
+ENV VITE_ENABLE_TEST_SHORTCUTS=$VITE_ENABLE_TEST_SHORTCUTS
 RUN npm run build
 
 # --- Stage 2 : nginx ---
