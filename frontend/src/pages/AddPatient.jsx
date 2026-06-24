@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, useToast } from '../components/primitives';
@@ -8,6 +8,10 @@ import { API_URL } from '../lib/api';
 export default function AddPatient({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
+  const [searchParams] = useSearchParams();
+  // 🔗 Flow "Relier au patient" depuis le scanner : ?implant=ID — après création, on
+  //    enchaîne directement sur l'enregistrement de la pose pour relier l'implant scanné.
+  const implantParam = searchParams.get('implant') || '';
 
   const [formData, setFormData] = useState({
     civility: '',
@@ -45,6 +49,11 @@ export default function AddPatient({ onOpenCmdK }) {
       const data = await reponse.json();
       if (reponse.ok) {
         push('Patient ajouté avec succès', { tone: 'success' });
+        // 🔗 Flow scanner → relier l'implant scanné à ce patient fraîchement créé.
+        if (implantParam && data.id) {
+          navigate(`/ajouter-documents?patient=${data.id}&implant=${implantParam}`);
+          return;
+        }
         if (data.invitation_url) {
           // On affiche le lien au docteur (utile si l'email n'arrive pas)
           setInvitation({
@@ -56,7 +65,8 @@ export default function AddPatient({ onOpenCmdK }) {
           navigate('/patients');
         }
       } else {
-        push('Erreur lors de l\'ajout', { tone: 'danger' });
+        // 📧 Surface le message précis du backend (ex: email déjà utilisé — code 409).
+        push(data.message || data.erreur || "Erreur lors de l'ajout", { tone: 'danger' });
       }
     } catch (erreur) {
       console.error('Erreur de connexion :', erreur);

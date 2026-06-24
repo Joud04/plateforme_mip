@@ -245,7 +245,10 @@ export default function PatientDetail({ onOpenCmdK }) {
                   <FormField label={<>Nom <span style={asterisque}>*</span></>}><Input name="last_name" value={formData.last_name} onChange={handleChange} required /></FormField>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
-                  <FormField label={<>Email <span style={asterisque}>*</span></>}><Input type="email" name="email" value={formData.email} onChange={handleChange} required /></FormField>
+                  <FormField label={<>Email <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-3)' }}>· non modifiable</span></>}>
+                    {/* 🔒 Email immuable après création (front grisé + backend ignore toute modification). */}
+                    <Input type="email" name="email" value={formData.email} disabled title="L'adresse email ne peut pas être modifiée après la création du dossier." style={{ background: 'var(--surface-3)', cursor: 'not-allowed' }} />
+                  </FormField>
                   <FormField label={<>Civilité / Genre <span style={asterisque}>*</span></>}>
                     <select name="civility" value={formData.civility} onChange={handleChange} required style={selectStyle}>
                       <option value="" disabled>Sélectionnez…</option>

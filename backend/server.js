@@ -1899,6 +1899,13 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
     }
 
     try {
+        // 📧 Email unique (demande client) : on refuse clairement un doublon avant l'insert,
+        //    pour afficher un message explicite au praticien plutôt qu'une erreur SQL générique.
+        const [emailExistant] = await pool.query('SELECT id FROM patients WHERE email = ? LIMIT 1', [email]);
+        if (emailExistant.length > 0) {
+            return res.status(409).json({ message: "Un patient avec cette adresse email existe déjà." });
+        }
+
         // Date vide → NULL pour MySQL
         const dateBirth = date_naissance && date_naissance.trim() ? date_naissance : null;
         const civilityNum = civility ? parseInt(civility, 10) : 1;
@@ -2463,10 +2470,13 @@ app.post('/api/patient/login/request-otp', limiteurAuth, async (req, res) => {
             'SELECT id, f_syspatient, is_active FROM users WHERE email = ? AND f_syspatient IS NOT NULL LIMIT 1',
             [email]
         );
-        // 🛡️ Anti-énumération : réponse identique que le compte existe ou non.
         const reponseGenerique = { message: "Si un compte patient existe pour cet email, un code vient d'être envoyé." };
+        // ⚠️ Demande client : message explicite quand AUCUN dossier patient n'est associé
+        //    à cet email (au lieu d'une réponse générique). Compromis sécurité assumé —
+        //    cela rouvre l'énumération d'emails sur la connexion patient. Le rate-limit
+        //    (limiteurAuth) reste la principale barrière contre l'abus.
         if (users.length === 0) {
-            return res.json(reponseGenerique);
+            return res.status(404).json({ message: "Aucun dossier patient n'est associé à cette adresse email." });
         }
         const u = users[0];
         if (featureFlags.userIsActive && u.is_active === 0) {
@@ -2714,6 +2724,7 @@ app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async
                     i.summary AS description,
                     i.EAN14,
                     f.reference AS famille,
+                    s.id AS stock_id,
                     s.batch_number AS lot,
                     s.expiry_date AS peremption,
                     s.quantity AS quantite_stock${stockDoctorSelect}${marqueSelect}${sterilisationSelect}${seuilSelect}
@@ -2735,6 +2746,7 @@ app.get('/api/biomateriaux', authenticateToken, requireActiveSubscription, async
                     i.summary AS description,
                     i.EAN14,
                     f.reference AS famille,
+                    s.id AS stock_id,
                     s.batch_number AS lot,
                     s.expiry_date AS peremption,
                     s.quantity AS quantite_stock${stockDoctorSelect}${marqueSelect}${sterilisationSelect}${seuilSelect}
@@ -2852,6 +2864,38 @@ app.post('/api/biomateriaux/threshold', authenticateToken, requireActiveSubscrip
         res.json({ message: "Seuil critique mis à jour.", f_sysimplant: implantId, min_quantity: seuil });
     } catch (err) {
         console.error("Erreur seuil critique :", err);
+        res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// ✏️ Ajustement manuel du volume d'un lot de stock (demande client) — le praticien
+//    corrige directement la quantité en stock d'un de ses lots (inventaire, casse, etc.).
+app.put('/api/biomateriaux/stock/:id', authenticateToken, requireActiveSubscription,
+    audit('update_stock', 'stock', req => req.params.id), async (req, res) => {
+    const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    if (syspatient) return res.status(403).json({ message: "Accès refusé." });
+    if (!sysdoctor) return res.status(400).json({ message: "Réservé aux praticiens." });
+    const stockId = parseInt(req.params.id, 10);
+    const qty = parseInt(req.body?.quantity, 10);
+    if (!Number.isInteger(stockId)) return res.status(400).json({ message: "Lot invalide." });
+    if (!Number.isInteger(qty) || qty < 0 || qty > 10000) {
+        return res.status(400).json({ message: "Quantité invalide (0 à 10000)." });
+    }
+    try {
+        // 🛡️ Cloisonnement cabinet : le docteur ne peut ajuster que ses propres lots.
+        const whereDoctor = featureFlags.stockByDoctor ? 'AND f_sysdoctor = ?' : '';
+        const params = featureFlags.stockByDoctor ? [stockId, sysdoctor] : [stockId];
+        const [lot] = await pool.query(
+            `SELECT id FROM implant_allx_stock WHERE id = ? ${whereDoctor} LIMIT 1`, params
+        );
+        if (lot.length === 0) return res.status(404).json({ message: "Lot introuvable dans votre stock." });
+        await pool.query(
+            'UPDATE implant_allx_stock SET quantity = ?, f_user_update = ?, datetime_update = NOW() WHERE id = ?',
+            [qty, userId, stockId]
+        );
+        res.json({ message: "Stock mis à jour.", id: stockId, quantity: qty });
+    } catch (err) {
+        console.error("Erreur update_stock :", err);
         res.status(500).json({ message: "Erreur serveur." });
     }
 });
@@ -3391,13 +3435,16 @@ app.put('/api/patients/:id', authenticateToken, requireActiveSubscription, audit
         const civilityNum = data.civility ? parseInt(data.civility, 10) : 1;
         const dateBirth = data.date_birth && String(data.date_birth).trim() ? data.date_birth : null;
 
+        // 🔒 Email immuable (demande client) : l'adresse renseignée à la création ne peut
+        //    plus être modifiée. On l'exclut volontairement du UPDATE — toute valeur envoyée
+        //    par le client est ignorée côté serveur (le front la grise aussi).
         const sql = `UPDATE patients SET
-            first_name = ?, last_name = ?, email = ?, civility = ?, phone = ?,
+            first_name = ?, last_name = ?, civility = ?, phone = ?,
             address = ?, city = ?, zip_code = ?, gender = ?, date_birth = ?
             WHERE id = ?`;
 
         await pool.query(sql, [
-            data.first_name, data.last_name, data.email, civilityNum, data.phone || null,
+            data.first_name, data.last_name, civilityNum, data.phone || null,
             data.address, data.city || null, data.zip_code || null, data.gender ?? null, dateBirth, id
         ]);
         res.json({ message: "Patient mis à jour" });

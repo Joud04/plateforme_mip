@@ -46,6 +46,12 @@ export default function ScannerImplant({ onOpenCmdK }) {
   const [modeCreation, setModeCreation] = useState(false);
   const [formNouvelImplant, setFormNouvelImplant] = useState({ reference: '', summary: '', marque: '' });
 
+  // 🔗 Relier l'implant scanné à un patient — liste des patients + modal de sélection.
+  const [patients, setPatients] = useState([]);
+  const [lierModalOpen, setLierModalOpen] = useState(false);
+  const [patientQuery, setPatientQuery] = useState('');
+  const [lierEnCours, setLierEnCours] = useState(false);
+
   // 🔄 Charge le catalogue une fois pour pouvoir auto-matcher l'implant scanné.
   useEffect(() => {
     const charger = async () => {
@@ -60,6 +66,12 @@ export default function ScannerImplant({ onOpenCmdK }) {
         } else {
           push("Catalogue d'implants indisponible.", { tone: 'danger' });
         }
+        // 🔗 Patients du praticien (pour le flow "Relier à un patient").
+        const repP = await fetch(`${API_URL}/api/patients`, {
+          credentials: 'include',
+          headers: { 'Authorization': `Bearer ${token}` },
+        });
+        if (repP.ok) setPatients(await repP.json());
       } catch {
         push("Impossible de charger le catalogue.", { tone: 'danger' });
       } finally {
@@ -238,6 +250,53 @@ export default function ScannerImplant({ onOpenCmdK }) {
     }
   };
 
+  // 🔗 Résout l'id de l'implant catalogue à relier : implant reconnu, sinon création à la
+  //    volée (upsert), sinon implant choisi manuellement dans la liste. Renvoie null sinon.
+  const resoudreImplantId = async (token) => {
+    const match = donneesScan ? trouverImplantCatalogue(donneesScan.champs) : null;
+    if (match) return match.id;
+    if (modeCreation) return await upsertImplant(token);   // crée + renvoie l'id (ou null)
+    if (formStock.f_sysimplant) return parseInt(formStock.f_sysimplant, 10);
+    push("Choisis l'implant correspondant dans la liste (ou crée-le) avant de relier.", { tone: 'warn' });
+    return null;
+  };
+
+  // 🔗 Relie l'implant scanné à un patient EXISTANT → ouvre la fiche de pose pré-remplie.
+  const relierPatientExistant = async (patientId) => {
+    setLierEnCours(true);
+    try {
+      const token = localStorage.getItem('token');
+      const iid = await resoudreImplantId(token);
+      if (!iid) return;
+      setLierModalOpen(false);
+      navigate(`/ajouter-documents?patient=${patientId}&implant=${iid}`);
+    } finally {
+      setLierEnCours(false);
+    }
+  };
+
+  // 🔗 Relie l'implant scanné à un NOUVEAU patient → formulaire de création, puis pose.
+  const relierNouveauPatient = async () => {
+    setLierEnCours(true);
+    try {
+      const token = localStorage.getItem('token');
+      const iid = await resoudreImplantId(token);
+      if (!iid) return;
+      setLierModalOpen(false);
+      navigate(`/ajouter-patient?implant=${iid}`);
+    } finally {
+      setLierEnCours(false);
+    }
+  };
+
+  const patientsFiltres = patients
+    .filter((p) => {
+      const q = patientQuery.trim().toLowerCase();
+      if (!q) return true;
+      return `${p.first_name || ''} ${p.last_name || ''} ${p.email || ''}`.toLowerCase().includes(q);
+    })
+    .slice(0, 50);
+
   // 📋 Construction de la liste des champs à afficher dans le panneau "Données scannées".
   const champsAffiches = useMemo(() => {
     if (!donneesScan) return [];
@@ -264,7 +323,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
       />
 
       <div className="page-fade" style={{ padding: 32 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16, maxWidth: 980, margin: '0 auto' }}>
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 16, maxWidth: 980, margin: '0 auto' }}>
 
           {/* 📡 Zone scanner visuelle */}
           <Card>
@@ -356,9 +415,35 @@ export default function ScannerImplant({ onOpenCmdK }) {
           </Card>
         </div>
 
+        {/* 🔗 Action prioritaire : relier l'implant scanné à un patient (avant l'option stock). */}
+        {donneesScan && (
+          <div style={{ maxWidth: 980, margin: '24px auto 0' }}>
+            <Card style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap',
+              background: 'var(--accent-bg)', border: '1px solid var(--accent-border)',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                <div style={{ width: 40, height: 40, borderRadius: 10, flexShrink: 0, background: 'var(--surface)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="users" size={18} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="serif" style={{ fontSize: 18, fontWeight: 500, letterSpacing: '-0.01em' }}>Relier cet implant à un patient</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 2 }}>Enregistrez la pose dans le dossier d'un patient existant ou nouveau.</div>
+                </div>
+              </div>
+              <Button size="lg" leading={<Icon name="arrow-right" size={15} />} onClick={() => { setPatientQuery(''); setLierModalOpen(true); }}>
+                Relier à un patient
+              </Button>
+            </Card>
+            <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--ink-4)', textAlign: 'center' }}>
+              ou ajoutez simplement l'implant à votre stock ci-dessous.
+            </div>
+          </div>
+        )}
+
         {/* 📋 Panneau "Données scannées" + 📦 formulaire d'ajout au stock */}
         {donneesScan && (
-          <div style={{ maxWidth: 980, margin: '24px auto 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div className="grid-2" style={{ maxWidth: 980, margin: '16px auto 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
 
             <Card padded={false}>
               <div style={{ padding: '18px 20px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -571,6 +656,65 @@ export default function ScannerImplant({ onOpenCmdK }) {
           </div>
         )}
       </div>
+
+      {/* 🔗 Modal "Relier à un patient" — choisir un patient existant ou en créer un. */}
+      {lierModalOpen && (
+        <div onClick={() => setLierModalOpen(false)} style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20,
+        }}>
+          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520, width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Traçabilité</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Relier à un patient</div>
+            </div>
+
+            <Button variant="secondary" leading={<Icon name="plus" size={14} />} onClick={relierNouveauPatient} disabled={lierEnCours} style={{ width: '100%', marginBottom: 14 }}>
+              Créer un nouveau patient
+            </Button>
+
+            <div style={{ fontSize: 11.5, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500, marginBottom: 8 }}>
+              ou choisir un patient existant
+            </div>
+            <Input
+              value={patientQuery}
+              onChange={(e) => setPatientQuery(e.target.value)}
+              placeholder="Rechercher par nom, prénom, email…"
+              leading={<Icon name="search" size={14} />}
+              style={{ marginBottom: 10 }}
+            />
+            <div style={{ overflowY: 'auto', flex: 1, border: '1px solid var(--border)', borderRadius: 8 }}>
+              {patients.length === 0 ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>Aucun patient dans votre fichier.</div>
+              ) : patientsFiltres.length === 0 ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>Aucun patient ne correspond.</div>
+              ) : patientsFiltres.map((p, i) => (
+                <button
+                  type="button"
+                  key={p.id}
+                  onClick={() => relierPatientExistant(p.id)}
+                  disabled={lierEnCours}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 10, width: '100%',
+                    padding: '11px 14px', border: 'none', background: 'transparent', cursor: 'pointer',
+                    textAlign: 'left', borderTop: i === 0 ? 'none' : '1px solid var(--border)',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-1)' }}>{p.first_name} {p.last_name}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.email || '—'}</div>
+                  </div>
+                  <Icon name="arrow-right" size={14} stroke="var(--ink-3)" />
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+              <Button type="button" variant="ghost" onClick={() => setLierModalOpen(false)} disabled={lierEnCours}>Fermer</Button>
+            </div>
+          </Card>
+        </div>
+      )}
 
       <style>{`
         @keyframes scan {

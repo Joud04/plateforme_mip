@@ -28,6 +28,11 @@ export default function GestionStock({ onOpenCmdK }) {
   const [modalSaving, setModalSaving] = useState(false);
   // Édition du seuil critique en ligne : { [implant_id]: valeur }
   const [seuilEdit, setSeuilEdit] = useState({});
+  // Ajustement manuel du volume en ligne : { [stock_id]: valeur }
+  const [qtyEdit, setQtyEdit] = useState({});
+  // Modal "Bon de commande" — choix de la marque à extraire.
+  const [poModalOpen, setPoModalOpen] = useState(false);
+  const [poMarque, setPoMarque] = useState('');
 
   const charger = async () => {
     try {
@@ -152,6 +157,33 @@ export default function GestionStock({ onOpenCmdK }) {
     }
   };
 
+  // ✏️ Ajuste manuellement le volume d'un lot de stock (inventaire, casse…).
+  const ajusterQuantite = async (stockId) => {
+    const valeur = parseInt(qtyEdit[stockId], 10);
+    if (!Number.isInteger(valeur) || valeur < 0) {
+      push('Quantité invalide.', { tone: 'warn' });
+      return;
+    }
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/biomateriaux/stock/${stockId}`, {
+        credentials: 'include', method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ quantity: valeur }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push('Volume de stock mis à jour.', { tone: 'success' });
+        setQtyEdit((prev) => { const n = { ...prev }; delete n[stockId]; return n; });
+        charger();
+      } else {
+        push(data.message || "Mise à jour impossible.", { tone: 'danger' });
+      }
+    } catch {
+      push("Erreur réseau.", { tone: 'danger' });
+    }
+  };
+
   const implantsCatalogue = catalogue.map((c) => ({
     implant_id: c.id,
     reference_implant: c.reference,
@@ -176,15 +208,23 @@ export default function GestionStock({ onOpenCmdK }) {
   const critical = materiaux.filter((m) => computeStatus(m) === 'critical').length;
   const familles = Array.from(new Set(materiaux.map((m) => m.famille).filter(Boolean)));
 
-  const exporterBonCommande = () => {
-    const aRecommander = materiaux.filter((m) => {
-      const status = computeStatus(m);
-      return status === 'critical' || status === 'rupture';
-    });
+  // Marques distinctes présentes dans le stock (pour le bon de commande filtré).
+  const marquesStock = Array.from(new Set(materiaux.map((m) => m.marque).filter(Boolean))).sort();
+
+  // 📄 Bon de commande PDF. Si `marque` est fournie → toutes les références de cette
+  //    marque (PO fournisseur). Sinon → uniquement le stock critique/rupture, toutes marques.
+  const exporterBonCommande = (marque = '') => {
+    const aRecommander = marque
+      ? materiaux.filter((m) => (m.marque || '') === marque)
+      : materiaux.filter((m) => {
+          const status = computeStatus(m);
+          return status === 'critical' || status === 'rupture';
+        });
     if (aRecommander.length === 0) {
-      push("Aucun produit en stock critique ou en rupture.", { tone: 'success' });
+      push(marque ? `Aucune référence pour la marque « ${marque} ».` : "Aucun produit en stock critique ou en rupture.", { tone: 'warn' });
       return;
     }
+    setPoModalOpen(false);
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
     const userStr = localStorage.getItem('user');
     const user = userStr ? JSON.parse(userStr) : null;
@@ -196,11 +236,12 @@ export default function GestionStock({ onOpenCmdK }) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.text(`Praticien : ${user?.username || '—'}`, 14, 26);
-    doc.text(`Édité le : ${dateExport}`, 14, 31);
-    doc.text(`Produits à réapprovisionner : ${aRecommander.length}`, 14, 36);
+    doc.text(`Marque : ${marque || 'Toutes (stock critique)'}`, 14, 31);
+    doc.text(`Édité le : ${dateExport}`, 14, 36);
+    doc.text(`Produits listés : ${aRecommander.length}`, 14, 41);
 
     autoTable(doc, {
-      startY: 44,
+      startY: 48,
       head: [['Référence', 'Marque', 'Description', 'EAN14', 'Stock actuel', 'Qté commandée']],
       body: aRecommander.map((m) => [
         m.reference_implant || '—',
@@ -218,7 +259,8 @@ export default function GestionStock({ onOpenCmdK }) {
     doc.setFontSize(10);
     doc.text("Signature et tampon du praticien :", 14, finalY);
     doc.line(14, finalY + 22, 90, finalY + 22);
-    doc.save(`bon-commande-${new Date().toISOString().slice(0, 10)}.pdf`);
+    const suffixe = marque ? `-${marque.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : '';
+    doc.save(`bon-commande${suffixe}-${new Date().toISOString().slice(0, 10)}.pdf`);
     push(`Bon de commande généré (${aRecommander.length} produit${aRecommander.length > 1 ? 's' : ''}).`, { tone: 'success' });
   };
 
@@ -242,7 +284,7 @@ export default function GestionStock({ onOpenCmdK }) {
         actions={
           <>
             <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => window.location.assign('/scanner-implant')}>Scanner réception</Button>
-            <Button variant="secondary" leading={<Icon name="alert" size={13} />} onClick={exporterBonCommande}>Bon de commande</Button>
+            <Button variant="secondary" leading={<Icon name="alert" size={13} />} onClick={() => { setPoMarque(''); setPoModalOpen(true); }}>Bon de commande</Button>
             <Button leading={<Icon name="plus" size={14} />} onClick={() => ouvrirModalLot()}>Recevoir un lot</Button>
           </>
         }
@@ -302,6 +344,7 @@ export default function GestionStock({ onOpenCmdK }) {
           ) : filtered.map((b, i) => {
             const status = computeStatus(b);
             const enEdition = seuilEdit[b.implant_id] !== undefined;
+            const enEditionQty = b.stock_id != null && qtyEdit[b.stock_id] !== undefined;
             return (
               <div key={i} className="stock-row" style={{
                 display: 'grid', gridTemplateColumns: '1fr 1fr 2fr 1fr 1fr 150px',
@@ -344,17 +387,47 @@ export default function GestionStock({ onOpenCmdK }) {
                   )}
                 </div>
                 <div>
-                  {status === 'rupture' && <Badge tone="danger" dot>Rupture</Badge>}
-                  {status === 'critical' && (
+                  {enEditionQty ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Badge tone="warn" dot>Critique</Badge>
-                      <span className="num" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{b.quantite_stock}</span>
+                      <input
+                        type="number" min="0" max="10000"
+                        value={qtyEdit[b.stock_id]}
+                        onChange={(e) => setQtyEdit({ ...qtyEdit, [b.stock_id]: e.target.value })}
+                        style={{ width: 60, padding: '4px 6px', border: '1px solid var(--border-2)', borderRadius: 6, fontSize: 12 }}
+                      />
+                      <button onClick={() => ajusterQuantite(b.stock_id)} title="Enregistrer la quantité"
+                        style={{ border: 'none', background: 'var(--accent)', color: '#fff', borderRadius: 6, width: 26, height: 26, cursor: 'pointer' }}>
+                        <Icon name="check" size={13} />
+                      </button>
+                      <button onClick={() => setQtyEdit((prev) => { const n = { ...prev }; delete n[b.stock_id]; return n; })} title="Annuler"
+                        style={{ border: '1px solid var(--border-2)', background: 'transparent', color: 'var(--ink-3)', borderRadius: 6, width: 26, height: 26, cursor: 'pointer' }}>
+                        <Icon name="x" size={13} />
+                      </button>
                     </div>
-                  )}
-                  {status === 'ok' && (
+                  ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span className="num" style={{ fontSize: 13, fontWeight: 500 }}>{b.quantite_stock}</span>
-                      <StockBar value={b.quantite_stock} max={32} />
+                      {status === 'rupture' && <Badge tone="danger" dot>Rupture</Badge>}
+                      {status === 'critical' && (
+                        <>
+                          <Badge tone="warn" dot>Critique</Badge>
+                          <span className="num" style={{ fontSize: 11, color: 'var(--ink-3)' }}>{b.quantite_stock}</span>
+                        </>
+                      )}
+                      {status === 'ok' && (
+                        <>
+                          <span className="num" style={{ fontSize: 13, fontWeight: 500 }}>{b.quantite_stock}</span>
+                          <StockBar value={b.quantite_stock} max={32} />
+                        </>
+                      )}
+                      {b.stock_id != null && (
+                        <button
+                          onClick={() => setQtyEdit({ ...qtyEdit, [b.stock_id]: String(b.quantite_stock ?? 0) })}
+                          title="Ajuster le volume de stock"
+                          style={{ border: 'none', background: 'transparent', cursor: 'pointer', display: 'inline-flex', padding: 2 }}
+                        >
+                          <Icon name="edit" size={11} stroke="var(--ink-3)" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -364,6 +437,40 @@ export default function GestionStock({ onOpenCmdK }) {
           </div>
         </Card>
       </div>
+
+      {/* 📄 Modal "Bon de commande" — extraction filtrée par marque */}
+      {poModalOpen && (
+        <div onClick={() => setPoModalOpen(false)} style={{
+          position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20,
+        }}>
+          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460, width: '100%' }}>
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Réapprovisionnement</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Bon de commande</div>
+            </div>
+            <div style={{ marginBottom: 16 }}>
+              <Champ label="Marque à commander">
+                <select value={poMarque} onChange={(e) => setPoMarque(e.target.value)} style={selectStyle}>
+                  <option value="">Toutes marques — stock critique uniquement</option>
+                  {marquesStock.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </Champ>
+              <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 8, lineHeight: 1.45 }}>
+                {poMarque
+                  ? `Toutes les références de la marque « ${poMarque} » seront listées.`
+                  : "Seules les références en stock critique ou en rupture (toutes marques) seront listées."}
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <Button type="button" variant="secondary" onClick={() => setPoModalOpen(false)}>Annuler</Button>
+              <Button type="button" leading={<Icon name="download" size={14} />} onClick={() => exporterBonCommande(poMarque)}>Générer le PDF</Button>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {/* 📦 Modal "Recevoir un lot" */}
       {modalOpen && (
