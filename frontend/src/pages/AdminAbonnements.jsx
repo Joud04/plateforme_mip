@@ -141,7 +141,7 @@ export default function AdminAbonnements({ onOpenCmdK }) {
       />
 
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 16 }}>
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 16 }}>
           <MiniStat label="Total docteurs" value={stats.total} icon="database" />
           <MiniStat label="En attente" value={stats.pending} icon="alert" tone="warn" />
           <MiniStat label="Actifs" value={stats.active} icon="check" />
@@ -280,7 +280,7 @@ export default function AdminAbonnements({ onOpenCmdK }) {
               <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 4 }}>{mandatDetail.doctor_email}</div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
               <Field label="Plan demandé" value={mandatDetail.plan} />
               <Field label="Statut" value={mandatDetail.status} />
               <Field label="RUM" value={mandatDetail.rum} mono />

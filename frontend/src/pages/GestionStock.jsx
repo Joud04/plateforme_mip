@@ -493,14 +493,14 @@ export default function GestionStock({ onOpenCmdK }) {
             <form onSubmit={soumettreLot}>
               {modeManuel ? (
                 <>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                  <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
                     <Champ label="Marque *"><Input value={manualForm.marque} onChange={(e) => setManualForm({ ...manualForm, marque: e.target.value })} placeholder="Ex: Straumann" required /></Champ>
                     <Champ label="Nom de l'implant *"><Input value={manualForm.nom} onChange={(e) => setManualForm({ ...manualForm, nom: e.target.value })} placeholder="Ex: BLX Roxolid" required /></Champ>
                   </div>
                   <div style={{ marginBottom: 14 }}>
                     <Champ label="Référence catalogue *"><Input value={manualForm.reference} onChange={(e) => setManualForm({ ...manualForm, reference: e.target.value })} placeholder='Lisible sur l’étiquette ("REF")' maxLength={30} required /></Champ>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 14 }}>
+                  <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 14 }}>
                     <Champ label="Taille"><Input value={manualForm.taille} onChange={(e) => setManualForm({ ...manualForm, taille: e.target.value })} placeholder="—" /></Champ>
                     <Champ label="Diamètre"><Input value={manualForm.diametre} onChange={(e) => setManualForm({ ...manualForm, diametre: e.target.value })} placeholder="Ø4.1" /></Champ>
                     <Champ label="Longueur"><Input value={manualForm.longueur} onChange={(e) => setManualForm({ ...manualForm, longueur: e.target.value })} placeholder="L10" /></Champ>
@@ -529,11 +529,11 @@ export default function GestionStock({ onOpenCmdK }) {
                 </div>
               )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+              <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
                 <Champ label="N° de lot *"><Input value={modalForm.batch_number} onChange={(e) => setModalForm({ ...modalForm, batch_number: e.target.value })} placeholder="LOT-2026-001" required /></Champ>
                 <Champ label="Date de péremption *"><Input type="date" value={modalForm.expiry_date} onChange={(e) => setModalForm({ ...modalForm, expiry_date: e.target.value })} required /></Champ>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+              <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
                 <Champ label="Date de stérilisation"><Input type="date" value={modalForm.sterilization_date} onChange={(e) => setModalForm({ ...modalForm, sterilization_date: e.target.value })} /></Champ>
                 <Champ label="Quantité *"><Input type="number" min="1" max="10000" value={modalForm.quantity} onChange={(e) => setModalForm({ ...modalForm, quantity: e.target.value })} placeholder="10" required /></Champ>
               </div>

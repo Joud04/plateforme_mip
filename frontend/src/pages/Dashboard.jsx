@@ -154,6 +154,44 @@ export default function Dashboard({ onOpenCmdK }) {
 
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 24 }}>
 
+        {/* Raccourcis — placés en tête pour un accès primaire immédiat */}
+        <Card padded={false}>
+          <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Raccourcis</div>
+              <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2 }}>Actions rapides</div>
+            </div>
+            <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>⌘K pour la recherche</span>
+          </div>
+          <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderTop: '1px solid var(--border)' }}>
+            {[
+              { label: 'Ajouter patient',     icon: 'users',   action: () => navigate('/ajouter-patient') },
+              { label: 'Scanner implant',     icon: 'qr',      action: () => navigate('/scanner-implant') },
+              { label: 'Ajouter document',    icon: 'file',    action: () => navigate('/ajouter-documents') },
+              { label: 'Voir le stock',       icon: 'package', action: () => navigate('/gestion-stock') },
+            ].map((q, i) => (
+              <button key={i} onClick={q.action} style={{
+                display: 'flex', alignItems: 'center', gap: 12,
+                padding: '18px 20px',
+                background: 'transparent', border: 'none',
+                borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
+                color: 'var(--ink-1)', fontSize: 13.5, fontWeight: 500,
+                cursor: 'pointer', textAlign: 'left',
+                transition: 'background .15s',
+              }}
+              onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-3)'}
+              onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+              >
+                <div style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--accent-bg)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name={q.icon} size={15} />
+                </div>
+                <span style={{ flex: 1 }}>{q.label}</span>
+                <Icon name="arrow-up-right" size={13} stroke="var(--ink-3)" />
+              </button>
+            ))}
+          </div>
+        </Card>
+
         {/* KPI row */}
         <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
           <KpiCard
@@ -315,44 +353,6 @@ export default function Dashboard({ onOpenCmdK }) {
             </div>
           </Card>
         </div>
-
-        {/* Raccourcis */}
-        <Card padded={false}>
-          <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Raccourcis</div>
-              <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2 }}>Actions rapides</div>
-            </div>
-            <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>⌘K pour la recherche</span>
-          </div>
-          <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderTop: '1px solid var(--border)' }}>
-            {[
-              { label: 'Ajouter patient',     icon: 'users',   action: () => navigate('/ajouter-patient') },
-              { label: 'Scanner implant',     icon: 'qr',      action: () => navigate('/scanner-implant') },
-              { label: 'Ajouter document',    icon: 'file',    action: () => navigate('/ajouter-documents') },
-              { label: 'Voir le stock',       icon: 'package', action: () => navigate('/gestion-stock') },
-            ].map((q, i) => (
-              <button key={i} onClick={q.action} style={{
-                display: 'flex', alignItems: 'center', gap: 12,
-                padding: '18px 20px',
-                background: 'transparent', border: 'none',
-                borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
-                color: 'var(--ink-1)', fontSize: 13.5, fontWeight: 500,
-                cursor: 'pointer', textAlign: 'left',
-                transition: 'background .15s',
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-3)'}
-              onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-              >
-                <div style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--accent-bg)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name={q.icon} size={15} />
-                </div>
-                <span style={{ flex: 1 }}>{q.label}</span>
-                <Icon name="arrow-up-right" size={13} stroke="var(--ink-3)" />
-              </button>
-            ))}
-          </div>
-        </Card>
       </div>
     </div>
   );

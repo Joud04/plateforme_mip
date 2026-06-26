@@ -228,7 +228,7 @@ export default function PatientPortal() {
         </Card>
 
         {/* KPIs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
           <PatientKpi label="Implants posés" value={chargement ? '…' : mesImplants.filter((i) => i.b_failureswitch !== 1).length} icon="package" />
           <PatientKpi label="Documents" value={chargement ? '…' : documents.length} icon="file" />
           <PatientKpi
@@ -241,7 +241,7 @@ export default function PatientPortal() {
         </div>
 
         {/* Mon profil + Mon dentiste */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
           <Card>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div>

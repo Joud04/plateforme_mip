@@ -149,7 +149,7 @@ export default function Register() {
                   Informations médicales
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12, marginBottom: 14 }}>
+                <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12, marginBottom: 14 }}>
                   <div>
                     <label style={labelStyle}>Civilité</label>
                     <select name="civility" value={formData.civility} onChange={handleChange} style={selectStyle}>

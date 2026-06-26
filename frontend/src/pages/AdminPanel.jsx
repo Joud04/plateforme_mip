@@ -377,7 +377,7 @@ export default function AdminPanel({ onOpenCmdK }) {
                   <label style={labelStyle}>Marque</label>
                   <Input value={newImplant.marque} onChange={(e) => setNewImplant({ ...newImplant, marque: e.target.value })} placeholder="Ex: Straumann" />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
+                <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
                   <div>
                     <label style={labelStyle}>Taille</label>
                     <Input value={newImplant.taille} onChange={(e) => setNewImplant({ ...newImplant, taille: e.target.value })} placeholder="—" />

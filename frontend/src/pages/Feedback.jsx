@@ -87,7 +87,7 @@ export default function Feedback({ onOpenCmdK }) {
         actions={<Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate('/')}>Retour</Button>}
       />
 
-      <div className="page-fade" style={{ padding: 32, display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 16, alignItems: 'flex-start' }}>
+      <div className="page-fade grid-2" style={{ padding: 32, display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 16, alignItems: 'flex-start' }}>
         <Card>
           <div style={{ marginBottom: 14 }}>
             <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Nouveau message</div>
@@ -96,7 +96,7 @@ export default function Feedback({ onOpenCmdK }) {
 
           <form onSubmit={handleSubmit}>
             <label style={labelStyle}>Type</label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6, marginBottom: 14 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6, marginBottom: 14 }}>
               {TYPES.map((t) => (
                 <button type="button" key={t.k} onClick={() => setType(t.k)} style={{
                   padding: '8px 10px',

@@ -181,7 +181,7 @@ export default function AbonnementInscription() {
               <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginTop: 4 }}>Tes informations de praticien</div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12, marginBottom: 12 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12, marginBottom: 12 }}>
               <div>
                 <label style={labelStyle}>Civilité</label>
                 <select
@@ -292,7 +292,7 @@ export default function AbonnementInscription() {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: 12 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: 12 }}>
               <ChampValide
                 label="Code postal"
                 value={form.billing_zip}

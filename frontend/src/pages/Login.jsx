@@ -321,7 +321,7 @@ export default function Login({ onLogin }) {
               Centralisez vos dossiers patients, sécurisez vos lots de biomatériaux et automatisez vos rappels de contrôle — sur une seule plateforme.
             </p>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 28, paddingTop: 28, borderTop: '1px solid rgba(255,255,255,0.18)' }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 28, paddingTop: 28, borderTop: '1px solid rgba(255,255,255,0.18)' }}>
               {[
                 { k: '12k+', v: 'Praticiens' },
                 { k: '480k', v: 'Implants suivis' },

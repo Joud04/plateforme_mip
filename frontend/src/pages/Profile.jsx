@@ -93,7 +93,7 @@ export default function Profile({ onOpenCmdK }) {
           <form onSubmit={handleSave}>
             <SectionTitle icon="user" title="Informations générales" />
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 24 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 24 }}>
               <div>
                 <label style={labelStyle}>Nom d'utilisateur</label>
                 <Input value={profile.username || ''} onChange={(e) => setProfile({ ...profile, username: e.target.value })} required />
@@ -106,7 +106,7 @@ export default function Profile({ onOpenCmdK }) {
 
             <SectionTitle icon="shield-check" title="Sécurité" />
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 24 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 24 }}>
               <div>
                 <label style={labelStyle}>Mot de passe actuel</label>
                 <Input
@@ -137,7 +137,7 @@ export default function Profile({ onOpenCmdK }) {
             <SectionTitle icon="folder" title={profile.type === 'docteur' ? 'Informations professionnelles' : 'Informations personnelles'} />
 
             {profile.type === 'docteur' ? (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 14, marginBottom: 24 }}>
+              <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 14, marginBottom: 24 }}>
                 <div>
                   <label style={labelStyle}>Civilité</label>
                   <select value={profile.civility || '1'} onChange={(e) => setProfile({ ...profile, civility: e.target.value })} style={selectStyle}>

@@ -4,6 +4,7 @@ import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
+import DentalChart from '../components/DentalChart';
 import { API_URL } from '../lib/api';
 
 export default function AjouterDocuments({ onOpenCmdK }) {
@@ -374,7 +375,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
               <div>
                 <label style={labelStyle}>N° de lot</label>
                 <Input
@@ -395,28 +396,23 @@ export default function AjouterDocuments({ onOpenCmdK }) {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
-              <div>
-                <label style={labelStyle}>Dent (palmer)</label>
-                <Input
-                  type="number"
-                  min="1"
-                  max="48"
-                  value={formData.tooth_palmer_number}
-                  onChange={(e) => setFormData({ ...formData, tooth_palmer_number: e.target.value })}
-                  placeholder="Ex: 14"
-                  required
-                />
-              </div>
-              <div>
-                <label style={labelStyle}>Date de la pose</label>
-                <Input
-                  type="date"
-                  value={formData.date_treatment}
-                  onChange={(e) => setFormData({ ...formData, date_treatment: e.target.value })}
-                  required
-                />
-              </div>
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Dent concernée — FDI / Palmer *</label>
+              <DentalChart
+                value={formData.tooth_palmer_number}
+                onChange={(fdi) => setFormData({ ...formData, tooth_palmer_number: fdi })}
+              />
+              <input type="hidden" name="tooth_palmer_number" value={formData.tooth_palmer_number} required />
+            </div>
+
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Date de la pose *</label>
+              <Input
+                type="date"
+                value={formData.date_treatment}
+                onChange={(e) => setFormData({ ...formData, date_treatment: e.target.value })}
+                required
+              />
             </div>
             </>
             )}

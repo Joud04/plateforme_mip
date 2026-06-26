@@ -239,7 +239,7 @@ export default function AbonnementPaiement({ onOpenCmdK }) {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: 12 }}>
+            <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: 12 }}>
               <ChampValide
                 label="Code postal"
                 value={form.billing_zip}
