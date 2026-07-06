@@ -16,6 +16,7 @@ import nodemailer from 'nodemailer';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
 import { validerIBAN, validerBIC } from './lib/validation.js';
+import { storageS3Enabled, repliquerVersS3, fluxDepuisS3, supprimerDeS3, garantirFichierLocal } from './lib/storage.js';
 
 dotenv.config();
 
@@ -1289,6 +1290,24 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
 
         // 🔒 Données de santé (PHI) : jamais mises en cache par le navigateur/proxy.
         res.set('Cache-Control', 'no-store');
+
+        // 🗄️ Stockage durable S3/R2 : on stream l'objet depuis le bucket (le disque Render
+        //    est éphémère et peut avoir été effacé). Fallback disque local si S3 indisponible.
+        if (storageS3Enabled) {
+            try {
+                const { stream, contentType, contentLength } = await fluxDepuisS3(filename);
+                res.set('Content-Type', contentType);
+                if (contentLength != null) res.set('Content-Length', String(contentLength));
+                stream.on('error', () => { if (!res.headersSent) res.status(404).send("Document introuvable."); });
+                return stream.pipe(res);
+            } catch (e) {
+                if (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) {
+                    // Pas encore sur S3 → tente le disque local (upload très récent / migration).
+                } else {
+                    console.error("Erreur lecture S3 :", e);
+                }
+            }
+        }
         res.sendFile(path.join(__dirname, 'uploads', filename));
     } catch (err) {
         console.error("Erreur autorisation /uploads :", err);
@@ -1436,6 +1455,18 @@ app.post('/api/upload-document', authenticateToken, requireActiveSubscription, a
         const fileUrl = `/uploads/${req.file.filename}`;
         const typeSafe = (type_document || 'Document').toString().slice(0, 100);
         let poseFinalId = null;
+
+        // 🗄️ Persistance durable : réplique le document sur S3/R2 dès l'upload (disque Render
+        //    éphémère). En cas d'échec, on bloque l'upload plutôt que de créer une ligne BDD
+        //    pointant vers un fichier qui disparaîtra au prochain redéploiement.
+        if (storageS3Enabled) {
+            try {
+                await repliquerVersS3(req.file.filename);
+            } catch (e) {
+                console.error("Échec réplication S3 du document :", e);
+                return res.status(500).json({ message: "Stockage du document indisponible, réessayez." });
+            }
+        }
 
         // 📄 Mode "document général" : type ≠ Fiche de Pose ET aucun champ pose fourni
         //    → on stocke dans patient_documents (table dédiée), pas de pose créée.
@@ -1701,7 +1732,9 @@ app.post('/api/poses/:id/recheck', authenticateToken, requireActiveSubscription,
 
         const filename = pose.attached_doc_url.replace('/uploads/', '');
         if (!/^[A-Za-z0-9._-]+$/.test(filename)) return res.status(400).json({ message: "URL document invalide." });
-        const filePath = path.join(__dirname, 'uploads', filename);
+        // Re-matérialise depuis S3/R2 si le disque éphémère l'a effacé (OCR lit un chemin disque).
+        const filePath = await garantirFichierLocal(filename);
+        if (!filePath) return res.status(404).json({ message: "Fichier introuvable pour la re-vérification." });
 
         const toLocalISODate = (d) => {
             if (!d) return null;
@@ -1764,7 +1797,9 @@ app.post('/api/documents/:id/recheck', authenticateToken, requireActiveSubscript
 
         const filename = docu.attached_doc_url.replace('/uploads/', '');
         if (!/^[A-Za-z0-9._-]+$/.test(filename)) return res.status(400).json({ message: "URL document invalide." });
-        const filePath = path.join(__dirname, 'uploads', filename);
+        // Re-matérialise le fichier depuis S/R2 si le disque éphémère l'a effacé (OCR lit un chemin disque).
+        const filePath = await garantirFichierLocal(filename);
+        if (!filePath) return res.status(404).json({ message: "Fichier introuvable pour la re-vérification." });
 
         const verification = await lancerVerifDocument({ filePath, type: docu.type_document || 'Document' });
         await pool.query('UPDATE patient_documents SET doc_verification = ? WHERE id = ?', [JSON.stringify(verification), docId]);
@@ -1810,6 +1845,8 @@ app.delete('/api/poses/:id', authenticateToken, requireActiveSubscription, audit
                 fs.unlink(filePath, (err) => {
                     if (err && err.code !== 'ENOENT') console.warn("Échec suppression fichier :", err.message);
                 });
+                // 🗄️ Supprime aussi la copie durable S3/R2 (best effort).
+                supprimerDeS3(filename).catch((e) => console.warn("Échec suppression S3 :", e.message));
             }
         }
 

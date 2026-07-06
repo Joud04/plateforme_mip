@@ -65,3 +65,20 @@ services:
         sync: false
       - key: GMAIL_APP_PASSWORD
         sync: false
+
+      # 🗄️ Stockage durable des documents (S3 / Cloudflare R2). OBLIGATOIRE en prod :
+      #    le disque Render est éphémère (backend/uploads/ effacé à chaque déploiement).
+      #    Sans ces variables, l'app retombe sur le disque local → documents perdus au redeploy.
+      #    Cloudflare R2 : S3_ENDPOINT=https://<accountid>.r2.cloudflarestorage.com, S3_REGION=auto.
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        value: "auto"
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
