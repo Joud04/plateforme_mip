@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Badge, Input, IconButton, useToast } from '../components/primitives';
+import { Button, Card, Badge, Input, IconButton, BackButton, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 const STATUS_LABEL = { ouvert: 'Ouvert', en_cours: 'En cours', resolu: 'Résolu', ferme: 'Fermé' };
@@ -173,9 +173,12 @@ export default function AdminPanel({ onOpenCmdK }) {
         subtitle="Gérer les utilisateurs et le catalogue mondial d'implants"
         breadcrumbs={['Système', 'Administration']}
         actions={
-          <Button leading={<Icon name="shield-check" size={13} />} onClick={() => window.location.assign('/admin/abonnements')}>
-            Gérer les abonnements
-          </Button>
+          <>
+            <BackButton />
+            <Button leading={<Icon name="shield-check" size={13} />} onClick={() => window.location.assign('/admin/abonnements')}>
+              Gérer les abonnements
+            </Button>
+          </>
         }
       />
 

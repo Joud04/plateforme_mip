@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import JSZip from 'jszip';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Badge, Avatar, Input, IconButton, useToast } from '../components/primitives';
+import { Button, Card, Badge, Avatar, Input, IconButton, BackButton, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
@@ -153,6 +153,8 @@ export default function PatientDetail({ onOpenCmdK }) {
 
   const fullName = `${patient.first_name || patient.prenom || ''} ${patient.last_name || patient.nom || ''}`.trim();
   const implants = patient.implants || [];
+  // 🖼️ Documents de type image (panoramique / radio) → section imagerie en bas de page.
+  const imageDocs = implants.filter((im) => im.attached_doc_url && /\.(png|jpe?g)$/i.test(im.attached_doc_url));
 
   return (
     <div>
@@ -160,20 +162,42 @@ export default function PatientDetail({ onOpenCmdK }) {
       <PageHeader
         breadcrumbs={['Patients', fullName]}
         title={fullName || 'Patient'}
-        subtitle={<><span className="mono">#{patient.id}</span>{patient.date_birth && <> · né(e) {new Date(patient.date_birth).toLocaleDateString('fr-FR')}</>}</>}
+        subtitle={patient.date_birth ? <>né(e) {new Date(patient.date_birth).toLocaleDateString('fr-FR')}</> : undefined}
         actions={
           <>
-            <Button variant="ghost" leading={<Icon name="arrow-left" size={13} />} onClick={() => navigate('/patients')}>Retour</Button>
+            <BackButton to="/patients" />
             {!isEditing ? (
               <Button variant="secondary" leading={<Icon name="edit" size={13} />} onClick={() => setIsEditing(true)}>Modifier</Button>
             ) : null}
+            {/* 🔍 Scanner un implant et le relier à ce patient. */}
+            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => navigate(`/scanner-implant?patient=${id}`)}>Scanner un implant</Button>
             {/* 🔗 Contexte patient : le dossier courant est pré-lié à l'upload (pas de re-sélection). */}
             <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate(`/ajouter-documents?patient=${id}`)}>Nouveau document</Button>
           </>
         }
       />
 
-      <div className="page-fade grid-2" style={{ padding: 32, display: 'grid', gridTemplateColumns: '1fr 320px', gap: 16 }}>
+      <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
+
+        {/* 👤 Identité & contact — placée en tête de page (demande client) */}
+        <Card>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            <Avatar name={fullName} size={48} />
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 600 }}>{fullName}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Dossier patient</div>
+            </div>
+          </div>
+          <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+            <DetailRow icon="mail" label="Email" value={patient.email || '—'} />
+            <DetailRow icon="phone" label="Téléphone" value={patient.phone || patient.telephone || '—'} />
+            <DetailRow icon="calendar" label="Naissance" value={patient.date_birth ? new Date(patient.date_birth).toLocaleDateString('fr-FR') : '—'} />
+            <DetailRow icon="home" label="Adresse" value={patient.address || '—'} />
+          </div>
+        </Card>
+
+        {/* Dossier implantaire (gauche) + documents (droite) */}
+        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 16 }}>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Card padded={false}>
@@ -274,20 +298,6 @@ export default function PatientDetail({ onOpenCmdK }) {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <Card>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <Avatar name={fullName} size={48} />
-              <div>
-                <div style={{ fontSize: 14, fontWeight: 500 }}>{fullName}</div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Dossier #{patient.id}</div>
-              </div>
-            </div>
-            <DetailRow icon="mail" label="Email" value={patient.email || '—'} />
-            <DetailRow icon="phone" label="Téléphone" value={patient.phone || patient.telephone || '—'} />
-            <DetailRow icon="calendar" label="Naissance" value={patient.date_birth ? new Date(patient.date_birth).toLocaleDateString('fr-FR') : '—'} />
-            <DetailRow icon="home" label="Adresse" value={patient.address || '—'} />
-          </Card>
-
-          <Card>
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 10, gap: 8 }}>
               <div>
                 <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Documents</div>
@@ -338,6 +348,29 @@ export default function PatientDetail({ onOpenCmdK }) {
             )}
           </Card>
         </div>
+        </div>
+
+        {/* 🖼️ Imagerie / panoramique — placée en bas de page (demande client) */}
+        <Card>
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Imagerie</div>
+            <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginTop: 4, letterSpacing: '-0.01em' }}>Panoramique & radiographies</div>
+          </div>
+          {imageDocs.length === 0 ? (
+            <div style={{ fontSize: 12.5, color: 'var(--ink-3)', padding: '8px 0' }}>Aucune imagerie disponible pour ce patient.</div>
+          ) : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+              {imageDocs.map((im, i) => (
+                <a key={i} href={`${API_URL}${im.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer"
+                  style={{ display: 'block', border: '1px solid var(--border)', borderRadius: 8, overflow: 'hidden', width: 140 }}>
+                  <img src={`${API_URL}${im.attached_doc_url}?token=${localStorage.getItem('token')}`} alt="Imagerie patient"
+                    style={{ display: 'block', width: '100%', height: 100, objectFit: 'cover' }} />
+                  <div style={{ fontSize: 11, color: 'var(--ink-3)', padding: '6px 8px' }}>{im.date_treatment ? new Date(im.date_treatment).toLocaleDateString('fr-FR') : 'Image'}</div>
+                </a>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
     </div>
   );

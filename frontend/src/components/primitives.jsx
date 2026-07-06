@@ -1,4 +1,5 @@
 import { useState, createContext, useContext } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Icon from './Icon';
 
 export const Button = ({ variant = 'primary', size = 'md', children, leading, trailing, style, ...props }) => {
@@ -49,6 +50,21 @@ export const IconButton = ({ children, tooltip, style, ...props }) => (
   onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--ink-2)'; }}
   >{children}</button>
 );
+
+// 🔙 Bouton de retour réutilisable (Liens retour). Par défaut revient à l'écran
+//    précédent (navigate(-1)) ; passer `to` pour une destination fixe.
+export const BackButton = ({ to, label = 'Retour', style, ...props }) => {
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant="ghost"
+      leading={<Icon name="arrow-left" size={13} />}
+      onClick={() => (to ? navigate(to) : navigate(-1))}
+      style={{ paddingLeft: 8, ...(style || {}) }}
+      {...props}
+    >{label}</Button>
+  );
+};
 
 export const Badge = ({ tone = 'default', children, dot = false, style }) => {
   const tones = {

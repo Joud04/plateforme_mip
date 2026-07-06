@@ -13,6 +13,7 @@ import PatientList from './pages/PatientList';
 import GestionStock from './pages/GestionStock';
 import ScannerImplant from './pages/ScannerImplant';
 import Tracabilite from './pages/Tracabilite';
+import Fabricants from './pages/Fabricants';
 import AjouterDocuments from './pages/AjouterDoc';
 import PatientPortal from './pages/PatientPortal';
 import Profile from './pages/Profile';
@@ -184,6 +185,7 @@ function App() {
                 <Route path="/biomateriaux" element={<Navigate to="/gestion-stock" replace />} />
                 <Route path="/scanner-implant" element={<ScannerImplant onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/tracabilite" element={<Tracabilite onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/fabricants" element={<Fabricants onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/ajouter-documents" element={<AjouterDocuments onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/profil" element={<Profile onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/parametres" element={<Settings onOpenCmdK={() => setCmdkOpen(true)} />} />

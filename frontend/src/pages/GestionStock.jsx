@@ -4,7 +4,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { Button, Card, Badge, Input, BackButton, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 // 📦 Page "Gestion Stock" (ex-Biomatériaux) — stock cloisonné par cabinet.
@@ -283,6 +283,7 @@ export default function GestionStock({ onOpenCmdK }) {
         breadcrumbs={['Espace clinique', 'Gestion Stock']}
         actions={
           <>
+            <BackButton />
             <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => window.location.assign('/scanner-implant')}>Scanner réception</Button>
             <Button variant="secondary" leading={<Icon name="alert" size={13} />} onClick={() => { setPoMarque(''); setPoModalOpen(true); }}>Bon de commande</Button>
             <Button leading={<Icon name="plus" size={14} />} onClick={() => ouvrirModalLot()}>Recevoir un lot</Button>
