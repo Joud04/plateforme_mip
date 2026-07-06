@@ -28,6 +28,7 @@ export default function AbonnementInscription() {
     password: '',
     civility: '1',
     medical_assoc_number: '',
+    telephone: '',
     f_country: '1',
     consent_cgu: false,
     // Plan + mandat
@@ -62,6 +63,7 @@ export default function AbonnementInscription() {
     // Mot de passe : 12+ chars, au moins une lettre et un chiffre (cf. motDePasseSchema backend)
     password: form.password.length >= 12 && /[a-zA-Z]/.test(form.password) && /[0-9]/.test(form.password),
     medical_assoc_number: form.medical_assoc_number.trim().length >= 1 && form.medical_assoc_number.length <= 50,
+    telephone:       form.telephone.trim().length >= 5 && form.telephone.length <= 40,
     holder_name:     validerTitulaire(form.holder_name),
     iban:            validerIBAN(form.iban),
     bic:             form.bic ? validerBIC(form.bic) : 'optional',
@@ -71,7 +73,7 @@ export default function AbonnementInscription() {
   }), [form]);
 
   const formValide = validations.username && validations.email && validations.password
-    && validations.medical_assoc_number && validations.holder_name && validations.iban
+    && validations.medical_assoc_number && validations.telephone && validations.holder_name && validations.iban
     && validations.bic && validations.billing_address && validations.billing_city
     && validations.billing_zip && form.consent_cgu && form.mandate_accepted;
 
@@ -109,6 +111,8 @@ export default function AbonnementInscription() {
           ...form,
           iban: validations.iban,
           bic: validations.bic === 'optional' ? undefined : validations.bic,
+          // 🌍 Pays praticien (nom) dérivé du pays d'exercice sélectionné.
+          pays: ({ '1': 'France', '2': 'Belgique', '3': 'Suisse', '4': 'Canada' })[String(form.f_country)] || undefined,
           consent_cgu: true,
           mandate_accepted: true,
         }),
@@ -232,6 +236,19 @@ export default function AbonnementInscription() {
               required
               maxLength={120}
               erreur="Email invalide."
+            />
+
+            <ChampValide
+              label="Téléphone"
+              type="tel"
+              value={form.telephone}
+              onChange={(v) => setForm({ ...form, telephone: v })}
+              onBlur={onBlur('telephone')}
+              etat={etatChamp('telephone')}
+              placeholder="+33 6 12 34 56 78"
+              required
+              maxLength={40}
+              erreur="Téléphone requis."
             />
 
             <ChampValide

@@ -279,6 +279,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
               <label style={labelStyle}>Type de document</label>
               <select value={formData.type_document} onChange={(e) => setFormData({ ...formData, type_document: e.target.value })} style={selectStyle}>
                 <option value="Fiche de Pose">Fiche de Pose</option>
+                <option value="Radio">Radio (panoramique / rétro-alvéolaire)</option>
                 <option value="Certificat de Lot">Certificat de Lot</option>
                 <option value="Carte Patient">Carte Patient d'Implant</option>
                 <option value="Autre">Autre document médical</option>

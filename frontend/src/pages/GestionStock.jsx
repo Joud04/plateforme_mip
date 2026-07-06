@@ -4,7 +4,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { Button, Card, Badge, Input, BackButton, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 // 📦 Page "Gestion Stock" (ex-Biomatériaux) — stock cloisonné par cabinet.
@@ -33,6 +33,10 @@ export default function GestionStock({ onOpenCmdK }) {
   // Modal "Bon de commande" — choix de la marque à extraire.
   const [poModalOpen, setPoModalOpen] = useState(false);
   const [poMarque, setPoMarque] = useState('');
+  // Modal "Retrait d'un lot" — sortie d'unités du stock.
+  const [retraitOpen, setRetraitOpen] = useState(false);
+  const [retraitForm, setRetraitForm] = useState({ stock_id: '', quantity: '', reason: '' });
+  const [retraitSaving, setRetraitSaving] = useState(false);
 
   const charger = async () => {
     try {
@@ -154,6 +158,39 @@ export default function GestionStock({ onOpenCmdK }) {
       }
     } catch {
       push("Erreur réseau.", { tone: 'danger' });
+    }
+  };
+
+  // 📤 Retrait d'un lot : sort des unités du stock (réutilise le PUT quantité absolue).
+  const retirerLot = async (e) => {
+    e.preventDefault();
+    const lot = materiaux.find((m) => String(m.stock_id) === String(retraitForm.stock_id));
+    if (!lot) { push('Sélectionnez un lot.', { tone: 'warn' }); return; }
+    const retire = parseInt(retraitForm.quantity, 10);
+    if (!Number.isInteger(retire) || retire < 1) { push('Quantité à retirer invalide.', { tone: 'warn' }); return; }
+    const actuel = lot.quantite_stock || 0;
+    const nouvelle = Math.max(0, actuel - retire);
+    setRetraitSaving(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/biomateriaux/stock/${retraitForm.stock_id}`, {
+        credentials: 'include', method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ quantity: nouvelle }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        push(`Retrait enregistré : ${retire} unité(s). Reste ${nouvelle}.`, { tone: 'success' });
+        setRetraitOpen(false);
+        setRetraitForm({ stock_id: '', quantity: '', reason: '' });
+        charger();
+      } else {
+        push(data.message || 'Retrait impossible.', { tone: 'danger' });
+      }
+    } catch {
+      push('Impossible de contacter le serveur.', { tone: 'danger' });
+    } finally {
+      setRetraitSaving(false);
     }
   };
 
@@ -283,6 +320,7 @@ export default function GestionStock({ onOpenCmdK }) {
         breadcrumbs={['Espace clinique', 'Gestion Stock']}
         actions={
           <>
+            <BackButton />
             <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => window.location.assign('/scanner-implant')}>Scanner réception</Button>
             <Button variant="secondary" leading={<Icon name="alert" size={13} />} onClick={() => { setPoMarque(''); setPoModalOpen(true); }}>Bon de commande</Button>
             <Button leading={<Icon name="plus" size={14} />} onClick={() => ouvrirModalLot()}>Recevoir un lot</Button>
@@ -291,6 +329,13 @@ export default function GestionStock({ onOpenCmdK }) {
       />
 
       <div className="page-fade page-pad" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {/* 🎯 3 actions principales du stock (demande client). */}
+        <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
+          <CtaCard icon="alert" titre="Bon de commande" desc="Générer un bon par marque ou stock critique" onClick={() => { setPoMarque(''); setPoModalOpen(true); }} />
+          <CtaCard icon="plus" titre="Réception d'un lot" desc="Enregistrer un lot reçu (scan ou saisie manuelle)" onClick={() => ouvrirModalLot()} />
+          <CtaCard icon="upload" titre="Retrait d'un lot" desc="Sortir des unités du stock (casse, péremption…)" onClick={() => setRetraitOpen(true)} />
+        </div>
+
         <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
           <MiniStat label="Total références" value={materiaux.length} icon="database" />
           <MiniStat label="Unités totales" value={totalUnits} icon="box" />
@@ -498,12 +543,22 @@ export default function GestionStock({ onOpenCmdK }) {
                     <Champ label="Nom de l'implant *"><Input value={manualForm.nom} onChange={(e) => setManualForm({ ...manualForm, nom: e.target.value })} placeholder="Ex: BLX Roxolid" required /></Champ>
                   </div>
                   <div style={{ marginBottom: 14 }}>
-                    <Champ label="Référence catalogue *"><Input value={manualForm.reference} onChange={(e) => setManualForm({ ...manualForm, reference: e.target.value })} placeholder='Lisible sur l’étiquette ("REF")' maxLength={30} required /></Champ>
+                    <Champ label="Référence catalogue *"><Input value={manualForm.reference} onChange={(e) => {
+                      const ref = e.target.value;
+                      setManualForm({ ...manualForm, reference: ref });
+                      // 🔁 Si la référence existe déjà au catalogue → bascule auto en "référence existante" pré-remplie.
+                      const match = implantsCatalogue.find((m) => (m.reference_implant || '').toLowerCase() === ref.trim().toLowerCase());
+                      if (match && ref.trim().length >= 2) {
+                        setModeManuel(false);
+                        setModalForm((f) => ({ ...f, f_sysimplant: String(match.implant_id) }));
+                        push(`Référence « ${ref.trim()} » déjà au catalogue — sélectionnée automatiquement.`, { tone: 'success' });
+                      }
+                    }} placeholder='Lisible sur l’étiquette ("REF")' maxLength={30} required /></Champ>
                   </div>
-                  <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, marginBottom: 14 }}>
-                    <Champ label="Taille"><Input value={manualForm.taille} onChange={(e) => setManualForm({ ...manualForm, taille: e.target.value })} placeholder="—" /></Champ>
-                    <Champ label="Diamètre"><Input value={manualForm.diametre} onChange={(e) => setManualForm({ ...manualForm, diametre: e.target.value })} placeholder="Ø4.1" /></Champ>
-                    <Champ label="Longueur"><Input value={manualForm.longueur} onChange={(e) => setManualForm({ ...manualForm, longueur: e.target.value })} placeholder="L10" /></Champ>
+                  {/* Diamètre + Longueur obligatoires (float borné), unité mm verrouillée. Taille retirée. */}
+                  <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                    <Champ label="Diamètre (mm) *"><Input type="number" step="0.1" min="1" max="10" value={manualForm.diametre} onChange={(e) => setManualForm({ ...manualForm, diametre: e.target.value })} placeholder="4.1" required={modeManuel} trailing={<span style={{ fontSize: 12, color: 'var(--ink-3)' }}>mm</span>} /></Champ>
+                    <Champ label="Longueur (mm) *"><Input type="number" step="0.1" min="1" max="30" value={manualForm.longueur} onChange={(e) => setManualForm({ ...manualForm, longueur: e.target.value })} placeholder="10" required={modeManuel} trailing={<span style={{ fontSize: 12, color: 'var(--ink-3)' }}>mm</span>} /></Champ>
                   </div>
                   <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginBottom: 14, lineHeight: 1.45 }}>
                     La nouvelle référence sera <strong>soumise à validation</strong> par un administrateur avant d'apparaître dans le catalogue global.
@@ -534,11 +589,11 @@ export default function GestionStock({ onOpenCmdK }) {
                 <Champ label="Date de péremption *"><Input type="date" value={modalForm.expiry_date} onChange={(e) => setModalForm({ ...modalForm, expiry_date: e.target.value })} required /></Champ>
               </div>
               <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
-                <Champ label="Date de stérilisation"><Input type="date" value={modalForm.sterilization_date} onChange={(e) => setModalForm({ ...modalForm, sterilization_date: e.target.value })} /></Champ>
+                <Champ label="Date de fabrication"><Input type="date" value={modalForm.sterilization_date} onChange={(e) => setModalForm({ ...modalForm, sterilization_date: e.target.value })} /></Champ>
                 <Champ label="Quantité *"><Input type="number" min="1" max="10000" value={modalForm.quantity} onChange={(e) => setModalForm({ ...modalForm, quantity: e.target.value })} placeholder="10" required /></Champ>
               </div>
               <div style={{ marginBottom: 18 }}>
-                <Champ label="Commentaire (optionnel)"><Input value={modalForm.comment} onChange={(e) => setModalForm({ ...modalForm, comment: e.target.value })} placeholder="Fournisseur, n° BL…" /></Champ>
+                <Champ label="Commentaire"><Input value={modalForm.comment} onChange={(e) => setModalForm({ ...modalForm, comment: e.target.value })} placeholder="Fournisseur, n° BL…" /></Champ>
               </div>
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
                 <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>Annuler</Button>
@@ -550,7 +605,72 @@ export default function GestionStock({ onOpenCmdK }) {
           </Card>
         </div>
       )}
+
+      {/* 📤 Modal "Retrait d'un lot" */}
+      {retraitOpen && (
+        <div onClick={() => setRetraitOpen(false)} style={{
+          position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20,
+        }}>
+          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460, width: '100%' }}>
+            <div style={{ marginBottom: 18 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Sortie de stock</div>
+              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Retrait d'un lot</div>
+            </div>
+            <form onSubmit={retirerLot}>
+              <div style={{ marginBottom: 14 }}>
+                <Champ label="Lot à retirer *">
+                  <select value={retraitForm.stock_id} onChange={(e) => setRetraitForm({ ...retraitForm, stock_id: e.target.value })} required style={selectStyle}>
+                    <option value="">— Choisir un lot en stock —</option>
+                    {materiaux.filter((m) => m.stock_id != null && (m.quantite_stock || 0) > 0).map((m) => (
+                      <option key={m.stock_id} value={m.stock_id}>
+                        {m.reference_implant}{m.marque ? ` · ${m.marque}` : ''} · Lot {m.lot || '—'} · {m.quantite_stock} en stock
+                      </option>
+                    ))}
+                  </select>
+                </Champ>
+              </div>
+              <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
+                <Champ label="Quantité à retirer *"><Input type="number" min="1" max="10000" value={retraitForm.quantity} onChange={(e) => setRetraitForm({ ...retraitForm, quantity: e.target.value })} placeholder="1" required /></Champ>
+                <Champ label="Motif"><Input value={retraitForm.reason} onChange={(e) => setRetraitForm({ ...retraitForm, reason: e.target.value })} placeholder="Casse, péremption…" /></Champ>
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <Button type="button" variant="secondary" onClick={() => setRetraitOpen(false)}>Annuler</Button>
+                <Button type="submit" variant="danger" disabled={retraitSaving} leading={<Icon name="upload" size={14} />}>
+                  {retraitSaving ? 'Retrait…' : 'Confirmer le retrait'}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
     </div>
+  );
+}
+
+// 🎯 Grande carte d'action (call-to-action) du tableau de bord stock.
+function CtaCard({ icon, titre, desc, onClick }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        textAlign: 'left', cursor: 'pointer',
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
+        padding: 18, display: 'flex', alignItems: 'flex-start', gap: 14,
+        transition: 'border-color .15s',
+      }}
+      onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--accent-border)'; }}
+      onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; }}
+    >
+      <div style={{ width: 40, height: 40, borderRadius: 10, background: 'var(--accent-bg)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Icon name={icon} size={19} />
+      </div>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 14.5, fontWeight: 600, marginBottom: 3 }}>{titre}</div>
+        <div style={{ fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.4 }}>{desc}</div>
+      </div>
+    </button>
   );
 }
 

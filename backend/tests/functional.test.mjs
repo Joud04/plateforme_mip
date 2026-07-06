@@ -61,6 +61,7 @@ before(async () => {
         body: {
             username: `Dr ${uniq.slice(-6)}`, email: S.docEmail, password: 'DocPass2026!',
             role: 'docteur', civility: 1, medical_assoc_number: `RPPS${uniq}`.slice(0, 15), f_country: 1,
+            telephone: '+33 6 01 02 03 04', pays: 'France',
             consent_cgu: true, plan: 'solo_s', holder_name: 'Func Doctor',
             iban: 'FR1420041010050500013M02606', bic: 'PCHQFRPP',
             billing_address: '1 rue de Test', billing_city: 'Lyon', billing_zip: '69000',
@@ -89,7 +90,7 @@ before(async () => {
 
     // 6. Docteur crée un patient (génère invitation)
     S.patientEmail = `pat.${uniq}@test.local`;
-    const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Jean', nom: 'Testeur', email: S.patientEmail, civility: 1, adresse: '12 rue de Test', telephone: '0102030405' } });
+    const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Jean', nom: 'Testeur', email: S.patientEmail, civility: 1, adresse: '12 rue de Test', telephone: '0102030405', date_naissance: '1985-04-12', pays: 'France' } });
     assert.equal(cp.status, 201, 'création patient doit réussir');
     S.patientId = cp.json.id;
 

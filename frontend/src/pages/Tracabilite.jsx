@@ -4,7 +4,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Badge, Input, useToast } from '../components/primitives';
+import { Button, Card, Badge, Input, BackButton, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
@@ -205,9 +205,11 @@ export default function Tracabilite({ onOpenCmdK }) {
         breadcrumbs={['Espace clinique', 'Traçabilité']}
         actions={
           <>
+            <BackButton />
             <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={exporterPDF}>Export PDF</Button>
             <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => navigate('/scanner-implant')}>Scanner code-barres</Button>
-            <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-documents')}>Enregistrer un événement</Button>
+            {/* 📎 Événement → icône + handler d'upload de document (remplace l'ancien lien texte). */}
+            <Button leading={<Icon name="upload" size={14} />} onClick={() => navigate('/ajouter-documents')}>Ajouter un document</Button>
           </>
         }
       />

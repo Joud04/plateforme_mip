@@ -20,8 +20,11 @@ export default function Login({ onLogin }) {
   const [showPwd, setShowPwd] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // 🔑 Mode de connexion : 'password' (praticien/admin) ou 'otp' (patient, code par email).
+  // 🔑 Mode de connexion : 'password' (praticien/laboratoire) ou 'otp' (patient, code par email).
   const [mode, setMode] = useState('password');
+  // 🗂️ Onglet affiché : praticien / laboratoire (tous deux en mode mot de passe) / patient (OTP).
+  //    L'admin se connecte via l'onglet Praticien (non affiché publiquement).
+  const [tab, setTab] = useState('praticien');
   const [otpStep, setOtpStep] = useState('email');  // 'email' → 'code'
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -147,10 +150,11 @@ export default function Login({ onLogin }) {
             </p>
           </div>
 
-          {/* 🔀 Choix du mode de connexion */}
+          {/* 🔀 Choix du type de compte */}
           <div style={{ display: 'flex', gap: 4, padding: 3, background: 'var(--surface-3)', borderRadius: 8, marginBottom: 24 }}>
-            <button type="button" onClick={() => { setMode('password'); setErrorMsg(''); }} style={onglet(mode === 'password')}>Praticien / Admin</button>
-            <button type="button" onClick={() => { setMode('otp'); setErrorMsg(''); }} style={onglet(mode === 'otp')}>Patient</button>
+            <button type="button" onClick={() => { setTab('praticien'); setMode('password'); setErrorMsg(''); }} style={onglet(tab === 'praticien')}>Praticien</button>
+            <button type="button" onClick={() => { setTab('labo'); setMode('password'); setErrorMsg(''); }} style={onglet(tab === 'labo')}>Laboratoire</button>
+            <button type="button" onClick={() => { setTab('patient'); setMode('otp'); setErrorMsg(''); }} style={onglet(tab === 'patient')}>Patient</button>
           </div>
 
           {mode === 'password' && (

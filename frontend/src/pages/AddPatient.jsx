@@ -4,6 +4,7 @@ import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Input, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
+import { COUNTRIES, DIAL_CODES } from '../lib/countries';
 
 export default function AddPatient({ onOpenCmdK }) {
   const navigate = useNavigate();
@@ -19,7 +20,9 @@ export default function AddPatient({ onOpenCmdK }) {
     prenom: '',
     date_naissance: '',
     email: '',
+    indicatif: '+33',   // 📞 indicatif international, fusionné au téléphone à l'envoi
     telephone: '',
+    pays: '',           // 🌍 pays (auto-complétion)
     adresse: '',
     ville: '',
     code_postal: '',
@@ -44,7 +47,11 @@ export default function AddPatient({ onOpenCmdK }) {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`,
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          // 📞 Téléphone = indicatif + numéro (le champ backend attend une seule chaîne).
+          telephone: `${formData.indicatif || ''} ${formData.telephone || ''}`.trim(),
+        }),
       });
       const data = await reponse.json();
       if (reponse.ok) {
@@ -168,8 +175,8 @@ export default function AddPatient({ onOpenCmdK }) {
               </div>
 
               <div>
-                <label style={labelStyle}>Date de naissance</label>
-                <Input type="date" name="date_naissance" value={formData.date_naissance} onChange={handleChange} />
+                <label style={labelStyle}>Date de naissance <span style={asterisque}>*</span></label>
+                <Input type="date" name="date_naissance" required value={formData.date_naissance} onChange={handleChange} />
               </div>
 
               <div>
@@ -188,8 +195,20 @@ export default function AddPatient({ onOpenCmdK }) {
               </div>
 
               <div>
-                <label style={labelStyle}>Téléphone</label>
-                <Input type="tel" name="telephone" value={formData.telephone} onChange={handleChange} placeholder="06 12 34 56 78" leading={<Icon name="phone" size={14} />} />
+                <label style={labelStyle}>Téléphone <span style={asterisque}>*</span></label>
+                <Input
+                  type="tel" name="telephone" required value={formData.telephone} onChange={handleChange}
+                  placeholder="6 12 34 56 78"
+                  leading={
+                    <select
+                      name="indicatif" value={formData.indicatif} onChange={handleChange}
+                      aria-label="Indicatif pays"
+                      style={{ border: 'none', background: 'transparent', color: 'var(--ink-2)', fontSize: 12.5, outline: 'none', cursor: 'pointer' }}
+                    >
+                      {DIAL_CODES.map((d) => <option key={d.iso} value={d.dial}>{d.iso} {d.dial}</option>)}
+                    </select>
+                  }
+                />
               </div>
 
               <div style={{ gridColumn: '1 / -1' }}>
@@ -205,6 +224,14 @@ export default function AddPatient({ onOpenCmdK }) {
               <div>
                 <label style={labelStyle}>Code postal</label>
                 <Input name="code_postal" value={formData.code_postal} onChange={handleChange} placeholder="75002" />
+              </div>
+
+              <div>
+                <label style={labelStyle}>Pays</label>
+                <Input name="pays" list="pays-list" value={formData.pays} onChange={handleChange} placeholder="France" leading={<Icon name="home" size={14} />} />
+                <datalist id="pays-list">
+                  {COUNTRIES.map((c) => <option key={c.iso} value={c.nom} />)}
+                </datalist>
               </div>
             </div>
 

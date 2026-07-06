@@ -18,6 +18,7 @@ export default function Sidebar() {
     { key: 'patients',     to: '/patients',     label: 'Patients',     icon: 'users' },
     { key: 'gestion-stock', to: '/gestion-stock', label: 'Gestion Stock', icon: 'package' },
     { key: 'tracabilite',  to: '/tracabilite',  label: 'Traçabilité',  icon: 'scan' },
+    { key: 'fabricants',   to: '/fabricants',   label: 'Fabricants',   icon: 'box' },
     { key: 'articles',     to: '/articles',     label: 'Articles',     icon: 'file' },
   ];
 

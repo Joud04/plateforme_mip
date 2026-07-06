@@ -153,6 +153,9 @@ const schemas = {
         civility: z.union([z.string(), z.number()]).optional().nullable(),
         medical_assoc_number: z.string().min(1, "Numéro d'ordre / RPPS requis").max(50),
         f_country: z.union([z.string(), z.number()]).optional().nullable(),
+        // 🆕 Onboarding renforcé (demande client) : téléphone praticien obligatoire + pays.
+        telephone: z.string().min(5, "Téléphone requis").max(40),
+        pays: z.string().max(80).optional().nullable(),
         consent_cgu: z.literal(true, { message: "Acceptation des CGU et de la politique de confidentialité requise." }),
         // Plan + mandat
         plan: z.enum(['solo_s', 'solo_l', 'lab', 'clinic_s', 'clinic_l']),
@@ -185,8 +188,10 @@ const schemas = {
             { message: "Genre requis" }
         ),
         adresse: z.string().min(1, "Adresse requise").max(200),
-        telephone: z.string().max(40).optional().nullable(),
-        date_naissance: z.union([z.string(), z.literal('')]).optional().nullable(),
+        // 🆕 Onboarding renforcé (demande client) : téléphone + date de naissance obligatoires.
+        telephone: z.string().min(5, "Téléphone requis").max(40),
+        date_naissance: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date de naissance requise"),
+        pays: z.string().max(80).optional().nullable(),
         ville: z.string().max(80).optional().nullable(),
         code_postal: z.string().max(20).optional().nullable(),
     }),
@@ -309,6 +314,8 @@ const featureFlags = {
     implantExtraFields: false,  // implants.marque/taille/diametre/longueur (2026-06-23)
     stockSterilization: false,  // implant_allx_stock.sterilization_date (2026-06-23)
     patientOtp: false,          // table login_otp — connexion patient par code (2026-06-23)
+    patientCountryName: false,  // patients.country_name (2026-07-06 onboarding) — pays auto-complété
+    doctorContact: false,       // doctors.phone / doctors.country_name (2026-07-06 onboarding)
 };
 
 async function detecterColonne(table, colonne) {
@@ -342,6 +349,8 @@ async function detecterTable(table) {
     featureFlags.implantExtraFields    = await detecterColonne('implants', 'marque');
     featureFlags.stockSterilization    = await detecterColonne('implant_allx_stock', 'sterilization_date');
     featureFlags.patientOtp            = await detecterTable('login_otp');
+    featureFlags.patientCountryName    = await detecterColonne('patients', 'country_name');
+    featureFlags.doctorContact         = await detecterColonne('doctors', 'phone');
     {
         // Détecte si batch_number est NULLABLE (oui si la migration external_integrations est appliquée)
         try {
@@ -1051,6 +1060,29 @@ app.post('/api/admin/subscriptions/:doctorId/cancel', authenticateToken, isAdmin
     } catch (err) {
         console.error("Erreur cancel :", err);
         res.status(500).json({ message: "Erreur serveur." });
+    }
+});
+
+// 🏭 Annuaire des fabricants/marques d'implants indexés sur la plateforme + liste "À venir".
+//    Les marques indexées proviennent des DISTINCT `implants.marque` du catalogue global.
+//    "À venir" = liste curée de fabricants pas encore indexés (éditable ci-dessous).
+app.get('/api/manufacturers', authenticateToken, async (req, res) => {
+    try {
+        let marques = [];
+        if (featureFlags.implantExtraFields) {
+            const [rows] = await pool.query(
+                "SELECT DISTINCT marque FROM implants WHERE marque IS NOT NULL AND marque <> '' ORDER BY marque"
+            );
+            marques = rows.map((r) => r.marque);
+        }
+        // Fabricants à venir (curés — à faire évoluer selon les partenariats).
+        const aVenir = ['Straumann', 'Nobel Biocare', 'Dentsply Sirona', 'MIS Implants', 'BioHorizons', 'Zimmer Biomet'];
+        const indexeesSet = new Set(marques.map((m) => m.toLowerCase()));
+        const upcoming = aVenir.filter((m) => !indexeesSet.has(m.toLowerCase()));
+        res.json({ indexed: marques, upcoming });
+    } catch (e) {
+        console.error('Erreur annuaire fabricants :', e);
+        res.status(500).json({ message: 'Erreur serveur.' });
     }
 });
 
@@ -1965,6 +1997,11 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
         const newPatientId = resultat.insertId;
         req.auditTargetId = newPatientId;
 
+        // 🌍 Pays (auto-complété) — stocké si la migration onboarding est appliquée.
+        if (featureFlags.patientCountryName && req.body.pays) {
+            await pool.query('UPDATE patients SET country_name = ? WHERE id = ?', [String(req.body.pays).slice(0, 80), newPatientId]);
+        }
+
         if (sysdoctor) {
             const requeteLiaison = `
                 INSERT INTO patient_allx_doctor (
@@ -2352,6 +2389,14 @@ app.post('/api/register-with-mandate', limiteurMotDePasse,
             ]
         );
         const newDoctorId = doctorRes.insertId;
+
+        // 📞🌍 Contact praticien (téléphone + pays) si la migration onboarding est appliquée.
+        if (featureFlags.doctorContact) {
+            await conn.query(
+                'UPDATE doctors SET phone = ?, country_name = ? WHERE id = ?',
+                [data.telephone || null, data.pays || null, newDoctorId]
+            );
+        }
 
         // 2. users — lié au docteur, avec consentement RGPD si la colonne existe
         const sqlUser = featureFlags.userConsentCgu
