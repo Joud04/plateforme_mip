@@ -12,8 +12,11 @@ import { useState } from 'react';
  * automatiquement pour éviter toute confusion de saisie.
  *
  * Props :
- *   - value    : numéro FDI sélectionné (string|number), '' si aucun.
- *   - onChange : (fdiString) => void, appelé au clic d'une dent.
+ *   - value       : numéro FDI sélectionné (string|number), '' si aucun.
+ *   - onChange    : (fdiString) => void, appelé au clic d'une dent (mode saisie).
+ *   - highlight   : liste de numéros FDI portant déjà une procédure (implant/couronne),
+ *                   surlignés + pastille (mode lecture sur la fiche patient).
+ *   - onToothClick: (fdiString) => void, appelé au clic — pour afficher les actes du tooth.
  */
 
 // Dispositions vue praticien (droite du patient = gauche de l'écran).
@@ -35,41 +38,46 @@ function fdiVersPalmer(fdi) {
   }
 }
 
-// Une dent cliquable du schéma.
-function Dent({ fdi, active, notation, onChange }) {
+// Une dent cliquable du schéma. `marque` = porte déjà une procédure (surlignage + pastille).
+function Dent({ fdi, active, marque, notation, onClick }) {
   const label = notation === 'palmer' ? fdiVersPalmer(fdi) : String(fdi);
+  const bgRepos = marque ? 'var(--accent-bg)' : 'var(--surface-2)';
   return (
     <button
       type="button"
-      onClick={() => onChange(String(fdi))}
-      title={`Dent ${fdi} (FDI) · ${fdiVersPalmer(fdi)} (Palmer)`}
+      onClick={() => onClick(String(fdi))}
+      title={`Dent ${fdi} (FDI) · ${fdiVersPalmer(fdi)} (Palmer)${marque ? ' · procédure enregistrée' : ''}`}
       aria-pressed={active}
       style={{
+        position: 'relative',
         flex: '1 0 auto',
         minWidth: 26,
         padding: '7px 2px',
         fontSize: notation === 'palmer' ? 12 : 11,
-        fontWeight: active ? 700 : 500,
+        fontWeight: active || marque ? 700 : 500,
         fontVariantNumeric: 'tabular-nums',
-        background: active ? 'var(--accent)' : 'var(--surface-2)',
-        color: active ? '#fff' : 'var(--ink-2)',
-        border: '1px solid ' + (active ? 'var(--accent)' : 'var(--border)'),
+        background: active ? 'var(--accent)' : bgRepos,
+        color: active ? '#fff' : marque ? 'var(--accent)' : 'var(--ink-2)',
+        border: '1px solid ' + (active ? 'var(--accent)' : marque ? 'var(--accent-border)' : 'var(--border)'),
         borderRadius: 6,
         cursor: 'pointer',
         transition: 'background .12s, color .12s, transform .08s',
       }}
       onMouseEnter={(e) => { if (!active) e.currentTarget.style.background = 'var(--surface-3)'; }}
-      onMouseLeave={(e) => { if (!active) e.currentTarget.style.background = 'var(--surface-2)'; }}
+      onMouseLeave={(e) => { if (!active) e.currentTarget.style.background = bgRepos; }}
     >
       {label}
+      {marque && !active && (
+        <span style={{ position: 'absolute', top: 3, right: 3, width: 5, height: 5, borderRadius: 999, background: 'var(--accent)' }} />
+      )}
     </button>
   );
 }
 
 // Une arcade (16 dents) découpée par l'axe médian en deux quadrants.
-function Arcade({ dents, selectionnee, notation, onChange }) {
+function Arcade({ dents, selectionnee, marques, notation, onClick }) {
   const rendre = (d) => (
-    <Dent key={d} fdi={d} active={selectionnee === String(d)} notation={notation} onChange={onChange} />
+    <Dent key={d} fdi={d} active={selectionnee === String(d)} marque={marques.has(String(d))} notation={notation} onClick={onClick} />
   );
   return (
     <div style={{ display: 'flex', gap: 4 }}>
@@ -80,9 +88,12 @@ function Arcade({ dents, selectionnee, notation, onChange }) {
   );
 }
 
-export default function DentalChart({ value, onChange }) {
+export default function DentalChart({ value, onChange, highlight = [], onToothClick }) {
   const [notation, setNotation] = useState('fdi'); // 'fdi' | 'palmer'
   const selectionnee = String(value || '');
+  const marques = new Set((highlight || []).map(String));
+  // Clic dent : renseigne le champ (saisie) et/ou remonte le tooth (lecture).
+  const handleClick = (fdi) => { if (onChange) onChange(fdi); if (onToothClick) onToothClick(fdi); };
 
   return (
     <div
@@ -125,9 +136,9 @@ export default function DentalChart({ value, onChange }) {
       {/* Le schéma scrolle horizontalement sur très petits écrans (pas de débordement page) */}
       <div className="table-scroll" style={{ overflowX: 'auto' }}>
         <div style={{ minWidth: 300, display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <Arcade dents={ARCADE_HAUT} selectionnee={selectionnee} notation={notation} onChange={onChange} />
+          <Arcade dents={ARCADE_HAUT} selectionnee={selectionnee} marques={marques} notation={notation} onClick={handleClick} />
           <div style={{ height: 1, background: 'var(--border)', margin: '1px 0' }} />
-          <Arcade dents={ARCADE_BAS} selectionnee={selectionnee} notation={notation} onChange={onChange} />
+          <Arcade dents={ARCADE_BAS} selectionnee={selectionnee} marques={marques} notation={notation} onClick={handleClick} />
         </div>
       </div>
 

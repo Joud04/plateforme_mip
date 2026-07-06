@@ -1,10 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import JSZip from 'jszip';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import QRCode from 'qrcode';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, Input, IconButton, BackButton, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
+import DentalChart from '../components/DentalChart';
 import { API_URL } from '../lib/api';
 
 export default function PatientDetail({ onOpenCmdK }) {
@@ -20,6 +24,7 @@ export default function PatientDetail({ onOpenCmdK }) {
   const [formData, setFormData] = useState({});
   const [selectionDocs, setSelectionDocs] = useState(new Set());
   const [exportEnCours, setExportEnCours] = useState(false);
+  const [toothSel, setToothSel] = useState('');   // 🦷 dent sélectionnée sur le schéma interactif
 
   const asterisque = { color: 'var(--danger)', fontWeight: 700 };
   const selectStyle = {
@@ -156,6 +161,42 @@ export default function PatientDetail({ onOpenCmdK }) {
   // 🖼️ Documents de type image (panoramique / radio) → section imagerie en bas de page.
   const imageDocs = implants.filter((im) => im.attached_doc_url && /\.(png|jpe?g)$/i.test(im.attached_doc_url));
 
+  // 🪪 Génère un passeport implantaire PDF avec QR code (lien vers le dossier) pour scan
+  //    « on-the-go » par un praticien.
+  const genererPasseport = async () => {
+    try {
+      const doc = new jsPDF();
+      doc.setFontSize(18); doc.setTextColor(20); doc.text('Passeport Implantaire', 14, 22);
+      doc.setFontSize(11); doc.setTextColor(60); doc.text(fullName || 'Patient', 14, 32);
+      if (patient.date_birth) doc.text(`Né(e) le ${new Date(patient.date_birth).toLocaleDateString('fr-FR')}`, 14, 38);
+      doc.setFontSize(9); doc.setTextColor(120); doc.text('My Implant Passport — document de traçabilité', 14, 46);
+      // QR → dossier patient (consultation soumise à authentification)
+      const url = `${window.location.origin}/patients/${id}`;
+      const qr = await QRCode.toDataURL(url, { margin: 1, width: 240 });
+      doc.addImage(qr, 'PNG', 152, 12, 44, 44);
+      doc.setFontSize(7.5); doc.setTextColor(120); doc.text('Scanner : ouvrir le dossier', 152, 59);
+      autoTable(doc, {
+        startY: 64,
+        head: [['Dent (FDI)', 'Lot', 'Date de pose', 'Péremption']],
+        body: implants.length
+          ? implants.map((im) => [
+              im.tooth_palmer_number || '—',
+              im.batch_number || '—',
+              im.date_treatment ? new Date(im.date_treatment).toLocaleDateString('fr-FR') : '—',
+              im.expiry_date ? new Date(im.expiry_date).toLocaleDateString('fr-FR') : '—',
+            ])
+          : [['—', 'Aucun implant tracé', '—', '—']],
+        styles: { fontSize: 9 },
+        headStyles: { fillColor: [47, 109, 89] },
+      });
+      doc.save(`passeport-implantaire-${(fullName || 'patient').replace(/\s+/g, '-')}.pdf`);
+      push('Passeport implantaire généré.', { tone: 'success' });
+    } catch (e) {
+      console.error(e);
+      push('Erreur lors de la génération du passeport.', { tone: 'danger' });
+    }
+  };
+
   return (
     <div>
       <Header onOpenCmdK={onOpenCmdK} />
@@ -171,6 +212,8 @@ export default function PatientDetail({ onOpenCmdK }) {
             ) : null}
             {/* 🔍 Scanner un implant et le relier à ce patient. */}
             <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => navigate(`/scanner-implant?patient=${id}`)}>Scanner un implant</Button>
+            {/* 🪪 Passeport implantaire PDF + QR (scan on-the-go). */}
+            <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={genererPasseport}>Passeport</Button>
             {/* 🔗 Contexte patient : le dossier courant est pré-lié à l'upload (pas de re-sélection). */}
             <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate(`/ajouter-documents?patient=${id}`)}>Nouveau document</Button>
           </>
@@ -194,6 +237,36 @@ export default function PatientDetail({ onOpenCmdK }) {
             <DetailRow icon="calendar" label="Naissance" value={patient.date_birth ? new Date(patient.date_birth).toLocaleDateString('fr-FR') : '—'} />
             <DetailRow icon="home" label="Adresse" value={patient.address || '—'} />
           </div>
+        </Card>
+
+        {/* 🦷 Schéma dentaire interactif — dents avec procédure surlignées, clic → actes du tooth */}
+        <Card>
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Schéma dentaire</div>
+            <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginTop: 4, letterSpacing: '-0.01em' }}>Cliquez une dent pour voir ses procédures</div>
+          </div>
+          <DentalChart
+            value={toothSel}
+            onToothClick={(fdi) => setToothSel(String(fdi) === toothSel ? '' : String(fdi))}
+            highlight={implants.map((im) => im.tooth_palmer_number).filter(Boolean)}
+          />
+          {toothSel && (() => {
+            const actes = implants.filter((im) => String(im.tooth_palmer_number) === String(toothSel));
+            return (
+              <div style={{ marginTop: 12, padding: 12, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--surface-2)' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Dent {toothSel}</div>
+                {actes.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>Aucune procédure enregistrée sur cette dent.</div>
+                ) : actes.map((im, i) => (
+                  <div key={i} style={{ fontSize: 12.5, color: 'var(--ink-2)', display: 'flex', gap: 10, flexWrap: 'wrap', padding: '4px 0' }}>
+                    <span className="mono">Lot {im.batch_number || '—'}</span>
+                    <span>Pose {im.date_treatment ? new Date(im.date_treatment).toLocaleDateString('fr-FR') : '—'}</span>
+                    <span>Pérem. {im.expiry_date ? new Date(im.expiry_date).toLocaleDateString('fr-FR') : '—'}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </Card>
 
         {/* Dossier implantaire (gauche) + documents (droite) */}
