@@ -29,7 +29,7 @@ export default function PatientDetail({ onOpenCmdK }) {
   // 🪪 QR du passeport : URL sécurisée vers le dossier dynamique du patient. Le périmètre
   //    (patient = vue globale / praticien = accès par acte) est appliqué côté backend au fetch.
   const qrCanvasRef = useRef(null);
-  const passportUrl = `${window.location.origin}/patients/${id}`;
+  const passportUrl = `${window.location.origin}/passport/view/${id}`;
   // 🖼️ Rendu canvas haute lisibilité (quasi-noir sur blanc) dès que le dossier est chargé.
   useEffect(() => {
     if (!patient || !qrCanvasRef.current) return;

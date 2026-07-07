@@ -32,6 +32,7 @@ import Feedback from './pages/Feedback';
 import Articles from './pages/Articles';
 import ArticleDetail from './pages/ArticleDetail';
 import Login from './pages/Login';
+import PassportView from './pages/PassportView';
 import { MentionsLegales, CGU, Confidentialite } from './pages/Legal';
 
 function App() {
@@ -86,6 +87,24 @@ function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // 📱 Passeport implantaire (cible du QR) — route AUTONOME montée AVANT toute logique
+  //    d'auth : un mobile qui scanne sans session desktop n'est PAS renvoyé vers
+  //    /abonnement. PassportView gère sa propre connexion (Patient / Praticien /
+  //    Laboratoire) et révèle le passeport en place. Vérif au montage (entrée directe
+  //    par QR = chargement frais), suffisant pour cette landing.
+  if (window.location.pathname.startsWith('/passport/view/')) {
+    return (
+      <ToastProvider>
+        <Router>
+          <Routes>
+            <Route path="/passport/view/:patientId" element={<PassportView onAuthChange={rechargerAuth} />} />
+            <Route path="*" element={<Navigate to="/abonnement" />} />
+          </Routes>
+        </Router>
+      </ToastProvider>
+    );
+  }
 
   // Zone publique
   if (!isAuthenticated) {
