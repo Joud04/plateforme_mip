@@ -1278,6 +1278,7 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
         const docUrl = `/uploads/${filename}`;
         let ownerPatient = null;
         let ownerDoctor = null;
+        let fromPose = false;   // vrai si le doc est attaché à une POSE (accès par acte strict)
         const [poses] = await pool.query(
             'SELECT f_syspatient, f_sysdoctor FROM patient_allx_implant WHERE attached_doc_url = ? LIMIT 1',
             [docUrl]
@@ -1285,6 +1286,7 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
         if (poses.length > 0) {
             ownerPatient = poses[0].f_syspatient;
             ownerDoctor  = poses[0].f_sysdoctor;
+            fromPose = true;
         } else if (featureFlags.patientDocuments) {
             const [docs] = await pool.query(
                 'SELECT f_syspatient, f_sysdoctor FROM patient_documents WHERE attached_doc_url = ? LIMIT 1',
@@ -1307,15 +1309,20 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
                 return res.status(403).send("Accès refusé.");
             }
             // Docteur : doit être le poseur OU lié au patient
-            if (decoded.f_sysdoctor) {
-                if (decoded.f_sysdoctor !== ownerDoctor) {
-                    const [link] = await pool.query(
-                        'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
-                        [ownerPatient, decoded.f_sysdoctor]
-                    );
-                    if (link.length === 0) {
-                        return res.status(403).send("Accès refusé.");
-                    }
+            // 🛡️ Accès PAR ACTE : un document attaché à une POSE n'est visible que par
+            //    le praticien poseur — pas de repli sur patient_allx_doctor (un confrère
+            //    lié au patient ne doit pas ouvrir l'acte d'autrui). Les documents généraux
+            //    (patient_documents) restent accessibles au praticien lié au patient.
+            if (decoded.f_sysdoctor && decoded.f_sysdoctor !== ownerDoctor) {
+                if (fromPose) {
+                    return res.status(403).send("Accès refusé.");
+                }
+                const [link] = await pool.query(
+                    'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
+                    [ownerPatient, decoded.f_sysdoctor]
+                );
+                if (link.length === 0) {
+                    return res.status(403).send("Accès refusé.");
                 }
             }
         }
@@ -1755,11 +1762,8 @@ app.post('/api/poses/:id/recheck', authenticateToken, requireActiveSubscription,
 
         // Filtrage rôle : admin ok, sinon docteur lié au patient
         if (sysdoctor && pose.f_sysdoctor !== sysdoctor) {
-            const [link] = await pool.query(
-                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
-                [pose.f_syspatient, sysdoctor]
-            );
-            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
+            // 🛡️ Accès PAR ACTE : seul le praticien poseur (ou un admin) accède à cette pose.
+            return res.status(403).json({ message: "Accès refusé." });
         }
 
         const filename = pose.attached_doc_url.replace('/uploads/', '');
@@ -1862,11 +1866,8 @@ app.delete('/api/poses/:id', authenticateToken, requireActiveSubscription, audit
 
         // 🛡️ Filtrage rôle : admin OK, sinon docteur lié au patient
         if (sysdoctor && pose.f_sysdoctor !== sysdoctor) {
-            const [link] = await pool.query(
-                'SELECT 1 FROM patient_allx_doctor WHERE f_syspatient = ? AND f_sysdoctor = ?',
-                [pose.f_syspatient, sysdoctor]
-            );
-            if (link.length === 0) return res.status(403).json({ message: "Accès refusé." });
+            // 🛡️ Accès PAR ACTE : seul le praticien poseur (ou un admin) accède à cette pose.
+            return res.status(403).json({ message: "Accès refusé." });
         }
 
         // Supprime le fichier disque si présent (et stocké sous /uploads/)
@@ -3481,10 +3482,22 @@ app.get('/api/patients/:id', authenticateToken, requireActiveSubscription, audit
 
         if (patient.length === 0) return res.status(404).json({ message: "Patient non trouvé" });
 
-        const [implants] = await pool.query(
-            'SELECT * FROM patient_allx_implant WHERE f_syspatient = ? ORDER BY date_treatment DESC',
-            [id]
-        );
+        // 🛡️ Accès PAR ACTE : un praticien ne voit QUE les poses qu'il a réalisées
+        //    (patient_allx_implant.f_sysdoctor = lui). Le patient voit tout son
+        //    historique global ; l'admin voit tout. Le lien patient_allx_doctor ne
+        //    donne accès qu'à l'IDENTITÉ du patient, jamais aux actes d'un confrère.
+        let implants;
+        if (sysdoctor) {
+            [implants] = await pool.query(
+                'SELECT * FROM patient_allx_implant WHERE f_syspatient = ? AND f_sysdoctor = ? ORDER BY date_treatment DESC',
+                [id, sysdoctor]
+            );
+        } else {
+            [implants] = await pool.query(
+                'SELECT * FROM patient_allx_implant WHERE f_syspatient = ? ORDER BY date_treatment DESC',
+                [id]
+            );
+        }
 
         res.json({ ...patient[0], implants });
     } catch (error) {

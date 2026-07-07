@@ -339,6 +339,37 @@ test('POST /api/poses/:id/recheck → 200', siServeur(async (t) => {
     assert.ok([200, 404, 503].includes(r.status));
 }));
 
+// ───────────────────── ACCÈS PAR ACTE (cloisonnement praticien) ─────────────────────
+// Le praticien ne doit voir QUE les poses qu'il a lui-même réalisées (f_sysdoctor).
+test('Détail patient : le praticien ne voit QUE ses propres actes', siServeur(async () => {
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    assert.equal(r.status, 200);
+    const implants = r.json?.implants || [];
+    for (const imp of implants) {
+        assert.equal(imp.f_sysdoctor, S.docId, 'une pose d’un autre praticien a fuité dans le détail patient');
+    }
+}));
+
+// Un second praticien, non lié au patient, ne doit avoir AUCUNE visibilité sur le dossier.
+test('Praticien tiers → aucune visibilité sur le dossier d’un confrère (≠ 200)', siServeur(async (t) => {
+    const email = `docB.${uniq}@test.local`;
+    const rb = await api('POST', '/api/register-with-mandate', {
+        body: {
+            username: `Dr B ${uniq.slice(-6)}`, email, password: 'DocPass2026!',
+            role: 'docteur', civility: 1, medical_assoc_number: `RPPSB${uniq}`.slice(0, 15), f_country: 1,
+            telephone: '+33 6 09 09 09 09', pays: 'France',
+            consent_cgu: true, plan: 'solo_s', holder_name: 'Doctor B',
+            iban: 'FR1420041010050500013M02606', bic: 'PCHQFRPP',
+            billing_address: '2 rue de Test', billing_city: 'Lyon', billing_zip: '69000',
+            billing_country: 'France', mandate_accepted: true,
+        },
+    });
+    if (rb.status !== 201) return t.skip('inscription docteur B indisponible');
+    await api('POST', `/api/admin/subscriptions/${rb.json.user.f_sysdoctor}/activate`, { token: S.adminToken, body: { plan: 'solo_s' } });
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: rb.json.token });
+    assert.notEqual(r.status, 200, `le confrère ne doit pas voir le dossier (reçu ${r.status})`);
+}));
+
 // ───────────────────────── DOCUMENTS GÉNÉRAUX ─────────────────────────
 test('POST /api/upload-document (document général) puis recheck/delete', siServeur(async (t) => {
     const form = new FormData();
