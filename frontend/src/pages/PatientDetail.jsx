@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import JSZip from 'jszip';
 import jsPDF from 'jspdf';
@@ -25,6 +25,19 @@ export default function PatientDetail({ onOpenCmdK }) {
   const [selectionDocs, setSelectionDocs] = useState(new Set());
   const [exportEnCours, setExportEnCours] = useState(false);
   const [toothSel, setToothSel] = useState('');   // 🦷 dent sélectionnée sur le schéma interactif
+
+  // 🪪 QR du passeport : URL sécurisée vers le dossier dynamique du patient. Le périmètre
+  //    (patient = vue globale / praticien = accès par acte) est appliqué côté backend au fetch.
+  const qrCanvasRef = useRef(null);
+  const passportUrl = `${window.location.origin}/patients/${id}`;
+  // 🖼️ Rendu canvas haute lisibilité (quasi-noir sur blanc) dès que le dossier est chargé.
+  useEffect(() => {
+    if (!patient || !qrCanvasRef.current) return;
+    QRCode.toCanvas(qrCanvasRef.current, passportUrl, {
+      width: 188, margin: 1, errorCorrectionLevel: 'M',
+      color: { dark: '#0b1f1a', light: '#ffffff' },
+    }).catch(() => {});
+  }, [patient, passportUrl]);
 
   const asterisque = { color: 'var(--danger)', fontWeight: 700 };
   const selectStyle = {
@@ -170,9 +183,13 @@ export default function PatientDetail({ onOpenCmdK }) {
       doc.setFontSize(11); doc.setTextColor(60); doc.text(fullName || 'Patient', 14, 32);
       if (patient.date_birth) doc.text(`Né(e) le ${new Date(patient.date_birth).toLocaleDateString('fr-FR')}`, 14, 38);
       doc.setFontSize(9); doc.setTextColor(120); doc.text('My Implant Passport — document de traçabilité', 14, 46);
-      // QR → dossier patient (consultation soumise à authentification)
-      const url = `${window.location.origin}/patients/${id}`;
-      const qr = await QRCode.toDataURL(url, { margin: 1, width: 240 });
+      // QR → dossier patient (consultation soumise à authentification).
+      // 🪪 Réutilise EXACTEMENT le QR affiché à l'écran (canvas.toDataURL) pour un rendu
+      //    identique dans le PDF ; repli sur une génération directe si le canvas est absent.
+      const url = passportUrl;
+      const qr = qrCanvasRef.current
+        ? qrCanvasRef.current.toDataURL('image/png')
+        : await QRCode.toDataURL(url, { margin: 1, width: 240 });
       doc.addImage(qr, 'PNG', 152, 12, 44, 44);
       doc.setFontSize(7.5); doc.setTextColor(120); doc.text('Scanner : ouvrir le dossier', 152, 59);
       autoTable(doc, {
@@ -236,6 +253,30 @@ export default function PatientDetail({ onOpenCmdK }) {
             <DetailRow icon="phone" label="Téléphone" value={patient.phone || patient.telephone || '—'} />
             <DetailRow icon="calendar" label="Naissance" value={patient.date_birth ? new Date(patient.date_birth).toLocaleDateString('fr-FR') : '—'} />
             <DetailRow icon="home" label="Adresse" value={patient.address || '—'} />
+          </div>
+        </Card>
+
+        {/* 🪪 Passeport Implantaire — QR scannable en direct à l'écran (lecture « au coup d'œil ») */}
+        <Card>
+          <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ background: '#fff', padding: 12, borderRadius: 12, border: '1px solid var(--border)', boxShadow: '0 1px 3px rgba(0,0,0,.08)', lineHeight: 0, flex: '0 0 auto' }}>
+              <canvas ref={qrCanvasRef} width={188} height={188} style={{ display: 'block', width: 188, height: 188 }} aria-label={`QR code du passeport implantaire de ${fullName || 'ce patient'}`} />
+            </div>
+            <div style={{ flex: '1 1 260px', minWidth: 240 }}>
+              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Passeport Implantaire</div>
+              <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginTop: 4, letterSpacing: '-0.01em' }}>QR Code scannable</div>
+              <p style={{ fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.55, marginTop: 8 }}>
+                Scannez ce code pour ouvrir le passeport implantaire de {fullName || 'ce patient'}. L'accès est sécurisé :
+                le <strong>patient</strong> voit son historique complet ; un <strong>praticien</strong> ou <strong>laboratoire</strong> ne voit que les actes qu'il a réalisés (<em>accès par acte</em>).
+              </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#0d9488', background: 'rgba(20,184,166,0.12)', border: '1px solid rgba(20,184,166,0.35)', borderRadius: 999, padding: '2px 9px' }}>Lien sécurisé</span>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)', wordBreak: 'break-all' }}>{passportUrl}</span>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={genererPasseport}>Exporter en PDF</Button>
+              </div>
+            </div>
           </div>
         </Card>
 
