@@ -218,7 +218,7 @@ export default function PatientDetail({ onOpenCmdK }) {
     <div>
       <Header onOpenCmdK={onOpenCmdK} />
       <PageHeader
-        breadcrumbs={['Patients', fullName]}
+        breadcrumbs={['Espace clinique', 'Patients', fullName]}
         title={fullName || 'Patient'}
         subtitle={patient.date_birth ? <>né(e) {new Date(patient.date_birth).toLocaleDateString('fr-FR')}</> : undefined}
         actions={

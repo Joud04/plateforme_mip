@@ -154,43 +154,57 @@ export default function Dashboard({ onOpenCmdK }) {
 
       <div className="page-fade" style={{ padding: 32, display: 'flex', flexDirection: 'column', gap: 24 }}>
 
-        {/* Raccourcis — placés en tête pour un accès primaire immédiat */}
-        <Card padded={false}>
-          <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        {/* Raccourcis — grandes cartes d'action à fort contraste, placées en tête
+            pour un accès primaire immédiat (demande client : « remonter + rendre
+            plus visibles les boutons d'actions rapides »). */}
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
             <div>
               <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Raccourcis</div>
               <div className="serif" style={{ fontSize: 20, fontWeight: 500, marginTop: 2 }}>Actions rapides</div>
             </div>
             <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>⌘K pour la recherche</span>
           </div>
-          <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', borderTop: '1px solid var(--border)' }}>
+          <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
             {[
-              { label: 'Ajouter patient',     icon: 'users',   action: () => navigate('/ajouter-patient') },
-              { label: 'Scanner implant',     icon: 'qr',      action: () => navigate('/scanner-implant') },
-              { label: 'Ajouter document',    icon: 'file',    action: () => navigate('/ajouter-documents') },
-              { label: 'Voir le stock',       icon: 'package', action: () => navigate('/gestion-stock') },
+              { label: 'Ajouter patient',  desc: 'Créer un dossier',        icon: 'users',   primaire: true,  action: () => navigate('/ajouter-patient') },
+              { label: 'Scanner implant',  desc: 'Lecture QR / douchette',  icon: 'qr',      primaire: false, action: () => navigate('/scanner-implant') },
+              { label: 'Ajouter document', desc: 'Fiche de pose, radio…',   icon: 'file',    primaire: false, action: () => navigate('/ajouter-documents') },
+              { label: 'Voir le stock',    desc: 'Lots & réceptions',       icon: 'package', primaire: false, action: () => navigate('/gestion-stock') },
             ].map((q, i) => (
               <button key={i} onClick={q.action} style={{
-                display: 'flex', alignItems: 'center', gap: 12,
-                padding: '18px 20px',
-                background: 'transparent', border: 'none',
-                borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
-                color: 'var(--ink-1)', fontSize: 13.5, fontWeight: 500,
+                display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 14,
+                padding: '22px 20px', minHeight: 130,
+                background: q.primaire ? 'var(--accent)' : 'var(--surface)',
+                border: q.primaire ? '1px solid var(--accent)' : '1px solid var(--border-2)',
+                borderRadius: 'var(--radius)',
+                color: q.primaire ? '#fff' : 'var(--ink-1)',
                 cursor: 'pointer', textAlign: 'left',
-                transition: 'background .15s',
+                boxShadow: 'var(--shadow-1)',
+                transition: 'transform .12s, box-shadow .15s, border-color .15s',
               }}
-              onMouseEnter={(e) => e.currentTarget.style.background = 'var(--surface-3)'}
-              onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+              onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-3px)'; e.currentTarget.style.boxShadow = 'var(--shadow-pop)'; if (!q.primaire) e.currentTarget.style.borderColor = 'var(--accent-border)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'var(--shadow-1)'; if (!q.primaire) e.currentTarget.style.borderColor = 'var(--border-2)'; }}
               >
-                <div style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--accent-bg)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name={q.icon} size={15} />
+                <div style={{
+                  width: 46, height: 46, borderRadius: 12,
+                  background: q.primaire ? 'rgba(255,255,255,0.18)' : 'var(--accent-bg)',
+                  color: q.primaire ? '#fff' : 'var(--accent)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                  <Icon name={q.icon} size={22} />
                 </div>
-                <span style={{ flex: 1 }}>{q.label}</span>
-                <Icon name="arrow-up-right" size={13} stroke="var(--ink-3)" />
+                <div style={{ width: '100%' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' }}>{q.label}</span>
+                    <Icon name="arrow-up-right" size={16} stroke={q.primaire ? '#fff' : 'var(--ink-3)'} />
+                  </div>
+                  <div style={{ fontSize: 12, marginTop: 3, color: q.primaire ? 'rgba(255,255,255,0.82)' : 'var(--ink-3)' }}>{q.desc}</div>
+                </div>
               </button>
             ))}
           </div>
-        </Card>
+        </div>
 
         {/* KPI row */}
         <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>

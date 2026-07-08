@@ -339,6 +339,47 @@ test('POST /api/poses/:id/recheck → 200', siServeur(async (t) => {
     assert.ok([200, 404, 503].includes(r.status));
 }));
 
+// Fiche de Pose VALIDABLE SANS document + commentaire libre + décrément auto du stock.
+test('POST /api/upload-document (pose SANS fichier) → 200/201 + commentaire', siServeur(async (t) => {
+    if (!S.implantId) return t.skip('pas d’implant');
+    const form = new FormData();
+    form.append('id_patient', String(S.patientId));
+    form.append('type_document', 'Fiche de Pose');
+    form.append('f_sysimplant', String(S.implantId));
+    form.append('batch_number', `LOT${uniq}`);
+    form.append('expiry_date', '2030-12-31');
+    form.append('tooth_palmer_number', '21');
+    form.append('date_treatment', '2026-02-20');
+    form.append('commentaire', 'Pose sans document — note praticien');
+    // Aucun champ "fichier" : le document n'est plus obligatoire.
+    const r = await api('POST', '/api/upload-document', { token: S.docToken, form });
+    assert.ok([200, 201].includes(r.status), `pose sans fichier status=${r.status} ${JSON.stringify(r.json)}`);
+    // La note doit être persistée (si la colonne note_pose existe).
+    const det = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    const poses = det.json?.poses || det.json?.implants || [];
+    const avecNote = poses.some(p => p.note_pose === 'Pose sans document — note praticien');
+    assert.ok(avecNote, 'le commentaire libre de la pose doit être enregistré');
+}));
+
+test('Pose → décrément automatique du stock (implant + lot)', siServeur(async (t) => {
+    if (!S.implantId) return t.skip('pas d’implant');
+    const lotDe = (rows) => (rows || []).find(m => m.lot === `LOT${uniq}`);
+    const avant = lotDe((await api('GET', '/api/biomateriaux', { token: S.docToken })).json);
+    if (!avant) return t.skip('lot introuvable en stock');
+    const form = new FormData();
+    form.append('id_patient', String(S.patientId));
+    form.append('type_document', 'Fiche de Pose');
+    form.append('f_sysimplant', String(S.implantId));
+    form.append('batch_number', `LOT${uniq}`);
+    form.append('expiry_date', '2030-12-31');
+    form.append('tooth_palmer_number', '22');
+    form.append('date_treatment', '2026-03-01');
+    const r = await api('POST', '/api/upload-document', { token: S.docToken, form });
+    assert.ok([200, 201].includes(r.status), `pose status=${r.status}`);
+    const apres = lotDe((await api('GET', '/api/biomateriaux', { token: S.docToken })).json);
+    assert.equal(apres.quantite_stock, avant.quantite_stock - 1, 'la pose doit consommer 1 unité du lot');
+}));
+
 // ───────────────────── ACCÈS PAR ACTE (cloisonnement praticien) ─────────────────────
 // Le praticien ne doit voir QUE les poses qu'il a lui-même réalisées (f_sysdoctor).
 test('Détail patient : le praticien ne voit QUE ses propres actes', siServeur(async () => {

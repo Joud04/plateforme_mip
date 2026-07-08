@@ -15,7 +15,24 @@ export default function Header({ title, subtitle, breadcrumbs, actions, onOpenCm
   );
 }
 
+// 🧭 Fil d'Ariane cliquable : chaque segment parent renvoie vers son hub.
+//    Les pages passent des libellés (string) → on résout la route via cette table ;
+//    on accepte aussi des objets { label, to } pour une cible explicite.
+const ROUTES_FIL_ARIANE = {
+  'espace clinique': '/',
+  'tableau de bord': '/',
+  'accueil': '/',
+  'patients': '/patients',
+  'fiche patient': '/patients',
+  'gestion stock': '/gestion-stock',
+  'traçabilité': '/tracabilite',
+  'tracabilite': '/tracabilite',
+  'fabricants': '/fabricants',
+  'articles': '/articles',
+};
+
 export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
+  const navigate = useNavigate();
   return (
     <div className="page-header" style={{
       display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between',
@@ -26,14 +43,35 @@ export function PageHeader({ title, subtitle, breadcrumbs, actions }) {
     }}>
       <div style={{ minWidth: 0 }}>
         {breadcrumbs && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-3)', marginBottom: 8 }}>
-            {breadcrumbs.map((b, i) => (
-              <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                {i > 0 && <Icon name="chevron-right" size={11} />}
-                <span style={{ color: i === breadcrumbs.length - 1 ? 'var(--ink-2)' : 'var(--ink-3)' }}>{b}</span>
-              </span>
-            ))}
-          </div>
+          <nav aria-label="Fil d'Ariane" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 12, color: 'var(--ink-3)', marginBottom: 8 }}>
+            {breadcrumbs.map((b, i) => {
+              const label = typeof b === 'string' ? b : b.label;
+              const dernier = i === breadcrumbs.length - 1;
+              const cible = typeof b === 'object' && b.to
+                ? b.to
+                : ROUTES_FIL_ARIANE[String(label).trim().toLowerCase()];
+              const cliquable = !dernier && !!cible;
+              return (
+                <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  {i > 0 && <Icon name="chevron-right" size={11} />}
+                  {cliquable ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate(cible)}
+                      style={{
+                        background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                        font: 'inherit', color: 'var(--accent)',
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.textDecoration = 'underline')}
+                      onMouseLeave={(e) => (e.currentTarget.style.textDecoration = 'none')}
+                    >{label}</button>
+                  ) : (
+                    <span style={{ color: dernier ? 'var(--ink-2)' : 'var(--ink-3)', fontWeight: dernier ? 500 : 400 }}>{label}</span>
+                  )}
+                </span>
+              );
+            })}
+          </nav>
         )}
         <h1 className="serif" style={{ margin: 0, fontSize: 30, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink-1)' }}>{title}</h1>
         {subtitle && <p style={{ margin: '4px 0 0', color: 'var(--ink-3)', fontSize: 13.5 }}>{subtitle}</p>}

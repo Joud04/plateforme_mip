@@ -23,10 +23,12 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     type_document: 'Certificat de Lot',
     // Champs de la pose à créer
     f_sysimplant: '',
+    marque: '',
     batch_number: '',
     expiry_date: '',
     tooth_palmer_number: '',
     date_treatment: new Date().toISOString().slice(0, 10),
+    commentaire: '',
   });
   const [fichier, setFichier] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -70,6 +72,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
             implant_id: c.id,
             reference_implant: c.reference,
             description: c.summary,
+            marque: c.marque || '',
             EAN14: c.EAN14,
             famille: c.famille,
             lot: lot?.lot || null,
@@ -95,6 +98,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
       ...prev,
       type_document: 'Fiche de Pose',
       f_sysimplant: String(imp.implant_id),
+      marque: imp.marque || prev.marque,
       batch_number: imp.lot || prev.batch_number,
       expiry_date: imp.peremption ? String(imp.peremption).slice(0, 10) : prev.expiry_date,
     }));
@@ -108,6 +112,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     setFormData((prev) => ({
       ...prev,
       f_sysimplant: id,
+      marque: imp?.marque || prev.marque,
       batch_number: imp?.lot || prev.batch_number,
       expiry_date: imp?.peremption ? String(imp.peremption).slice(0, 10) : prev.expiry_date,
     }));
@@ -142,19 +147,20 @@ export default function AjouterDocuments({ onOpenCmdK }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!fichier) {
-      push('Veuillez sélectionner un fichier', { tone: 'warn' });
-      return;
-    }
     if (!formData.id_patient) {
       push('Veuillez sélectionner un patient', { tone: 'warn' });
       return;
     }
     if (requiertChampsImplant) {
-      if (!formData.f_sysimplant || !formData.batch_number || !formData.expiry_date || !formData.tooth_palmer_number || !formData.date_treatment) {
-        push("Tous les champs de l'implant sont requis pour une Fiche de Pose", { tone: 'warn' });
+      if (!formData.f_sysimplant || !formData.marque || !formData.batch_number || !formData.expiry_date || !formData.tooth_palmer_number || !formData.date_treatment) {
+        push("Marque, implant, lot, péremption, dent et date sont requis pour une Fiche de Pose", { tone: 'warn' });
         return;
       }
+      // 📎 Le document n'est PLUS obligatoire pour valider une pose (demande client).
+    } else if (!fichier) {
+      // Document général : le fichier reste obligatoire.
+      push('Veuillez sélectionner un fichier', { tone: 'warn' });
+      return;
     }
     // 🔒 Double validation : l'enregistrement est définitif (document immuable).
     setConfirmOpen(true);
@@ -165,7 +171,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
     setIsUploading(true);
 
     const data = new FormData();
-    data.append('fichier', fichier);
+    if (fichier) data.append('fichier', fichier);   // 📎 optionnel pour une Fiche de Pose
     data.append('id_patient', formData.id_patient);
     data.append('type_document', formData.type_document);
     if (requiertChampsImplant) {
@@ -174,6 +180,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
       data.append('expiry_date', formData.expiry_date);
       data.append('tooth_palmer_number', formData.tooth_palmer_number);
       data.append('date_treatment', formData.date_treatment);
+      if (formData.commentaire) data.append('commentaire', formData.commentaire);
     }
 
     try {
@@ -376,6 +383,21 @@ export default function AjouterDocuments({ onOpenCmdK }) {
               )}
             </div>
 
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Marque de l'implant *</label>
+              <Input
+                value={formData.marque}
+                onChange={(e) => setFormData({ ...formData, marque: e.target.value })}
+                placeholder="Ex : Straumann, Nobel Biocare…"
+                leading={<Icon name="box" size={14} />}
+                required={requiertChampsImplant}
+                maxLength={100}
+              />
+              <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>
+                Pré-remplie automatiquement d'après l'implant sélectionné — modifiable.
+              </p>
+            </div>
+
             <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
               <div>
                 <label style={labelStyle}>N° de lot</label>
@@ -415,6 +437,24 @@ export default function AjouterDocuments({ onOpenCmdK }) {
                 required
               />
             </div>
+
+            <div style={{ marginBottom: 18 }}>
+              <label style={labelStyle}>Commentaire (optionnel)</label>
+              <textarea
+                value={formData.commentaire}
+                onChange={(e) => setFormData({ ...formData, commentaire: e.target.value })}
+                placeholder="Notes cliniques : technique, torque, greffe associée, suites…"
+                maxLength={500}
+                rows={3}
+                style={{
+                  width: '100%', padding: '10px 12px',
+                  background: 'var(--surface)', color: 'var(--ink-1)',
+                  border: '1px solid var(--border-2)', borderRadius: 8,
+                  fontSize: 13, outline: 'none', resize: 'vertical',
+                  fontFamily: 'inherit',
+                }}
+              />
+            </div>
             </>
             )}
 
@@ -427,17 +467,22 @@ export default function AjouterDocuments({ onOpenCmdK }) {
             }}>
               <Icon name="upload" size={32} stroke="var(--ink-3)" />
               <p style={{ margin: '12px 0 0', color: 'var(--ink-2)', fontSize: 13, fontWeight: 500 }}>
-                {fichier ? fichier.name : 'Cliquez pour sélectionner un fichier'}
+                {fichier
+                  ? fichier.name
+                  : requiertChampsImplant
+                    ? 'Cliquez pour joindre un document (optionnel)'
+                    : 'Cliquez pour sélectionner un fichier'}
               </p>
               <p style={{ margin: '4px 0 0', color: 'var(--ink-3)', fontSize: 11.5 }}>
                 Formats acceptés : PDF, JPG, PNG
+                {requiertChampsImplant && ' · la pose peut être validée sans document'}
               </p>
               <input
                 type="file"
                 accept=".pdf,.jpg,.jpeg,.png"
                 onChange={(e) => setFichier(e.target.files[0])}
                 style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
-                required
+                required={!requiertChampsImplant}
               />
             </div>
 

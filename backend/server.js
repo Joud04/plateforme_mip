@@ -316,6 +316,7 @@ const featureFlags = {
     patientOtp: false,          // table login_otp — connexion patient par code (2026-06-23)
     patientCountryName: false,  // patients.country_name (2026-07-06 onboarding) — pays auto-complété
     doctorContact: false,       // doctors.phone / doctors.country_name (2026-07-06 onboarding)
+    poseNote: false,            // patient_allx_implant.note_pose — commentaire libre du praticien (2026-07-08)
 };
 
 async function detecterColonne(table, colonne) {
@@ -351,6 +352,7 @@ async function detecterTable(table) {
     featureFlags.patientOtp            = await detecterTable('login_otp');
     featureFlags.patientCountryName    = await detecterColonne('patients', 'country_name');
     featureFlags.doctorContact         = await detecterColonne('doctors', 'phone');
+    featureFlags.poseNote              = await detecterColonne('patient_allx_implant', 'note_pose');
     {
         // Détecte si batch_number est NULLABLE (oui si la migration external_integrations est appliquée)
         try {
@@ -1469,7 +1471,7 @@ function escapeHtml(s) {
 //        (utilisé depuis le dossier patient pour ajouter un doc sur une pose déjà créée).
 app.post('/api/upload-document', authenticateToken, requireActiveSubscription, audit('upload_document', 'patient', req => req.body?.id_patient), upload.single('fichier'), async (req, res) => {
     try {
-        const { id_patient, type_document, pose_id,
+        const { id_patient, type_document, pose_id, commentaire,
                 f_sysimplant, batch_number, expiry_date, tooth_palmer_number, date_treatment } = req.body;
         const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
 
@@ -1487,18 +1489,19 @@ app.post('/api/upload-document', authenticateToken, requireActiveSubscription, a
             }
         }
 
-        if (!req.file) {
-            return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
-        }
-
-        const fileUrl = `/uploads/${req.file.filename}`;
+        // 📎 Le fichier est désormais OPTIONNEL pour une Fiche de Pose : un praticien peut
+        //    valider la pose d'un implant sans être forcé de joindre un document. Il reste
+        //    requis pour un document général (dont c'est la raison d'être) et pour l'ajout
+        //    d'un doc à une pose existante (pose_id) — contrôlé plus bas dans chaque branche.
+        const fileUrl = req.file ? `/uploads/${req.file.filename}` : null;
         const typeSafe = (type_document || 'Document').toString().slice(0, 100);
+        const noteSafe = commentaire ? String(commentaire).slice(0, 500) : null;
         let poseFinalId = null;
 
         // 🗄️ Persistance durable : réplique le document sur S3/R2 dès l'upload (disque Render
         //    éphémère). En cas d'échec, on bloque l'upload plutôt que de créer une ligne BDD
         //    pointant vers un fichier qui disparaîtra au prochain redéploiement.
-        if (storageS3Enabled) {
+        if (storageS3Enabled && req.file) {
             try {
                 await repliquerVersS3(req.file.filename);
             } catch (e) {
@@ -1512,6 +1515,10 @@ app.post('/api/upload-document', authenticateToken, requireActiveSubscription, a
         const estFicheDePose = typeSafe === 'Fiche de Pose';
         const aChampsPose = f_sysimplant || batch_number || expiry_date || tooth_palmer_number || date_treatment;
         if (!pose_id && !estFicheDePose && !aChampsPose) {
+            // Un document général n'a de sens qu'avec un fichier joint.
+            if (!req.file) {
+                return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
+            }
             if (!featureFlags.patientDocuments) {
                 return res.status(503).json({ message: "Stockage des documents non-pose non disponible (migration manquante)." });
             }
@@ -1573,6 +1580,10 @@ app.post('/api/upload-document', authenticateToken, requireActiveSubscription, a
         }
 
         if (pose_id) {
+            // Attacher un doc à une pose existante suppose forcément un fichier.
+            if (!req.file) {
+                return res.status(400).json({ message: "Aucun fichier n'a été envoyé." });
+            }
             // 🛡️ Mode "pose existante" : vérification que la pose appartient bien au patient
             const [poses] = await pool.query(
                 'SELECT id FROM patient_allx_implant WHERE id = ? AND f_syspatient = ?',
@@ -1633,24 +1644,48 @@ app.post('/api/upload-document', authenticateToken, requireActiveSubscription, a
                 return res.status(400).json({ message: "Numéro de dent invalide." });
             }
 
+            // 📝 Commentaire libre du praticien (note_pose) — stocké si la colonne existe.
+            const noteCol = featureFlags.poseNote ? ', note_pose' : '';
+            const notePlaceholder = featureFlags.poseNote ? ', ?' : '';
+            const noteParam = featureFlags.poseNote ? [noteSafe] : [];
             const [insertRes] = await pool.query(
                 `INSERT INTO patient_allx_implant
                     (f_syspatient, f_sysimplant, batch_number, expiry_date, f_sysdoctor,
                      tooth_palmer_number, date_treatment, comment,
-                     attached_doc_url, attached_doc_datetime,
+                     attached_doc_url, attached_doc_datetime${noteCol},
                      f_user_insert, datetime_insert, f_user_update, datetime_update)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?, NOW())`,
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${notePlaceholder}, ?, NOW(), ?, NOW())`,
                 [id_patient, f_sysimplant, String(batch_number).trim(), expiry_date, doctorId,
                  tooth, date_treatment, typeSafe,
-                 fileUrl, userId, userId]
+                 fileUrl, fileUrl ? new Date() : null, ...noteParam, userId, userId]
             );
             poseFinalId = insertRes.insertId;
+
+            // 📉 Décrément automatique du stock : la pose consomme 1 unité du lot
+            //    correspondant (implant + n° de lot) chez ce praticien. Les réceptions
+            //    (ajouts) restent tracées par ailleurs. Non bloquant si le lot n'est pas
+            //    en stock (une pose reste possible sans réception préalable).
+            try {
+                const whereDoctor = featureFlags.stockByDoctor ? 'AND f_sysdoctor = ?' : '';
+                const doctorParam = featureFlags.stockByDoctor ? [doctorId] : [];
+                await pool.query(
+                    `UPDATE implant_allx_stock
+                        SET quantity = quantity - 1, f_user_update = ?, datetime_update = NOW()
+                      WHERE f_sysimplant = ? AND batch_number = ? AND quantity > 0 ${whereDoctor}
+                      ORDER BY expiry_date ASC
+                      LIMIT 1`,
+                    [userId, f_sysimplant, String(batch_number).trim(), ...doctorParam]
+                );
+            } catch (stockErr) {
+                console.error('Décrément stock lors de la pose :', stockErr);
+            }
         }
 
         // 🐍 Vérification automatique du document : lecture Python (texte natif PDF + OCR fallback)
         //    On compare avec les valeurs saisies sur la pose pour flagger les incohérences.
+        //    Sautée si aucun fichier n'a été joint (pose validée sans document).
         let verification = null;
-        if (featureFlags.docVerification) {
+        if (featureFlags.docVerification && req.file) {
             try {
                 const [poseInfo] = await pool.query(
                     `SELECT pi.batch_number, pi.expiry_date, pi.tooth_palmer_number, i.reference
