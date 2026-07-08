@@ -67,6 +67,7 @@ export default function AddPatient({ onOpenCmdK }) {
             url: data.invitation_url,
             expires_at: data.invitation_expires_at,
             email: formData.email,
+            email_sent: data.email_sent,
           });
         } else {
           navigate('/patients');
@@ -114,10 +115,12 @@ export default function AddPatient({ onOpenCmdK }) {
                   Patient enregistré · Lien d'activation généré
                 </div>
                 <p style={{ fontSize: 13, color: 'var(--ink-2)', margin: '0 0 12px', lineHeight: 1.5 }}>
-                  {invitation.email
-                    ? <>Un email contenant ce lien a été envoyé à <strong>{invitation.email}</strong>.</>
-                    : <>Aucun email renseigné — transmettez ce lien directement au patient.</>}
-                  {' '}Si l'email n'arrive pas, copiez-collez l'adresse ci-dessous.
+                  {!invitation.email
+                    ? <>Aucun email renseigné — transmettez ce lien directement au patient.</>
+                    : invitation.email_sent
+                      ? <>Un email contenant ce lien a été envoyé à <strong>{invitation.email}</strong>.</>
+                      : <>L'email automatique n'a pas pu être envoyé à <strong>{invitation.email}</strong> (service email non configuré) — transmettez le lien ci-dessous manuellement.</>}
+                  {' '}Vous pouvez toujours copier-coller l'adresse ci-dessous.
                 </p>
                 <div className="mono" style={{
                   fontSize: 12.5,

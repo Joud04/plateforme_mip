@@ -1349,10 +1349,18 @@ app.get('/uploads/:filename', audit('view_document', 'document', req => req.para
                 }
             }
         }
-        res.sendFile(path.join(__dirname, 'uploads', filename));
+        // 🗄️ Fallback disque local. Le callback capture l'absence de fichier (disque
+        //    éphémère / fichier supprimé) et renvoie un 404 propre plutôt que de laisser
+        //    res.sendFile propager une ENOENT vers le handler d'erreur (→ 500).
+        return res.sendFile(path.join(__dirname, 'uploads', filename), (err) => {
+            if (err && !res.headersSent) {
+                console.error("📄 Fichier introuvable sur le disque :", filename, err.message);
+                res.status(404).send("Document introuvable (fichier absent du stockage).");
+            }
+        });
     } catch (err) {
         console.error("Erreur autorisation /uploads :", err);
-        res.status(500).send("Erreur serveur.");
+        if (!res.headersSent) res.status(500).send("Erreur serveur.");
     }
 });
 
@@ -2053,6 +2061,7 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
         //    Le token brut est renvoyé une seule fois au docteur ; le hash est stocké en BDD.
         let lienInvitation = null;
         let expirationInvitation = null;
+        let emailEnvoye = false;
         if (featureFlags.patientInvitations) {
             const tokenBrut = genererTokenInvitation();
             const tokenHash = hashToken(tokenBrut);
@@ -2066,9 +2075,12 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
             lienInvitation = urlInvitation(tokenBrut);
             expirationInvitation = expiresAt.toISOString();
 
-            // 📧 Envoi du lien magique au patient — non bloquant
+            // 📧 Envoi du lien magique au patient — non bloquant.
+            //    Fallback robuste : si l'email ne part pas (SMTP absent en dev, ou erreur),
+            //    on journalise clairement le lien d'activation côté serveur et on renvoie
+            //    quand même un succès avec l'URL (le praticien peut la transmettre à la main).
             if (email) {
-                envoyerEmail({
+                emailEnvoye = await envoyerEmail({
                     to: email,
                     subject: "Activez votre espace patient — My Implant Passport",
                     html: `
@@ -2091,6 +2103,9 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
                         <p style="color: #888; font-size: 12px;">Email automatique — merci de ne pas répondre.</p>
                     `,
                 });
+                if (!emailEnvoye) {
+                    console.log(`🔗 [INVITATION] Email non envoyé (SMTP absent ou erreur). Lien d'activation pour ${email} : ${lienInvitation}`);
+                }
             }
         }
 
@@ -2099,6 +2114,7 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
             id: newPatientId,
             invitation_url: lienInvitation,        // affiché côté docteur pour transmission manuelle si email absent
             invitation_expires_at: expirationInvitation,
+            email_sent: emailEnvoye,               // le front peut afficher le lien si false
         });
     } catch (error) {
         console.error("Erreur lors de l'ajout du patient :", error);
@@ -2594,6 +2610,17 @@ app.post('/api/patient/login/request-otp', limiteurAuth, async (req, res) => {
         //    cela rouvre l'énumération d'emails sur la connexion patient. Le rate-limit
         //    (limiteurAuth) reste la principale barrière contre l'abus.
         if (users.length === 0) {
+            // 🩹 Compte patient NON encore activé : le dossier existe dans `patients` mais
+            //    aucune ligne `users` n'est créée tant que l'invitation n'est pas consommée.
+            //    On renvoie un message clair (compte non confirmé) plutôt qu'un "email
+            //    inexistant" trompeur — sans crasher.
+            const [dossier] = await pool.query('SELECT id FROM patients WHERE email = ? LIMIT 1', [email]);
+            if (dossier.length > 0) {
+                return res.status(409).json({
+                    needs_activation: true,
+                    message: "Votre dossier existe mais votre espace n'est pas encore activé. Utilisez le lien d'activation reçu par email (ou demandez-le à votre praticien).",
+                });
+            }
             return res.status(404).json({ message: "Aucun dossier patient n'est associé à cette adresse email." });
         }
         const u = users[0];
@@ -3362,7 +3389,7 @@ app.get('/api/tracabilite', authenticateToken, requireActiveSubscription, async 
         const sqlPoses = `
             SELECT 'pose' ${COLL} AS kind, pi.id,
                    CAST(NULL AS CHAR(100)) ${COLL} AS type_document,
-                   p.first_name, p.last_name, pi.date_treatment,
+                   p.first_name, p.last_name, pi.f_syspatient, pi.date_treatment,
                    pi.tooth_palmer_number, pi.batch_number, pi.expiry_date,
                    pi.b_failureswitch, pi.comment, pi.attached_doc_url,
                    ${poseVerif} AS doc_verification
@@ -3379,7 +3406,7 @@ app.get('/api/tracabilite', authenticateToken, requireActiveSubscription, async 
             const sqlDocs = `
                 SELECT 'document' ${COLL} AS kind, pd.id,
                        CONVERT(pd.type_document USING utf8mb4) ${COLL} AS type_document,
-                       p.first_name, p.last_name, pd.datetime_insert AS date_treatment,
+                       p.first_name, p.last_name, pd.f_syspatient, pd.datetime_insert AS date_treatment,
                        CAST(NULL AS UNSIGNED) AS tooth_palmer_number,
                        CAST(NULL AS CHAR(50)) ${COLL} AS batch_number,
                        CAST(NULL AS DATE) AS expiry_date,

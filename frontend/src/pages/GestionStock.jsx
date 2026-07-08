@@ -612,12 +612,14 @@ export default function GestionStock({ onOpenCmdK }) {
           position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.5)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20,
         }}>
-          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460, width: '100%' }}>
+          <Card onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: '100%', maxHeight: '92vh', overflowY: 'auto' }}>
             <div style={{ marginBottom: 18 }}>
               <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Sortie de stock</div>
               <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Retrait d'un lot</div>
             </div>
             <form onSubmit={retirerLot}>
+              {/* 🧩 Structure alignée sur "Recevoir un lot" : sélection puis champs
+                   Marque / Référence auto-remplis (lecture seule), puis lot/quantité. */}
               <div style={{ marginBottom: 14 }}>
                 <Champ label="Lot à retirer *">
                   <select value={retraitForm.stock_id} onChange={(e) => setRetraitForm({ ...retraitForm, stock_id: e.target.value })} required style={selectStyle}>
@@ -630,6 +632,22 @@ export default function GestionStock({ onOpenCmdK }) {
                   </select>
                 </Champ>
               </div>
+              {(() => {
+                const lotSel = materiaux.find((m) => String(m.stock_id) === String(retraitForm.stock_id));
+                return (
+                  <>
+                    {/* Marque auto-remplie depuis le catalogue si la référence est déjà enregistrée. */}
+                    <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                      <Champ label="Marque"><Input value={lotSel?.marque || ''} placeholder="—" disabled readOnly /></Champ>
+                      <Champ label="Référence"><Input value={lotSel?.reference_implant || ''} placeholder="—" disabled readOnly /></Champ>
+                    </div>
+                    <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                      <Champ label="N° de lot"><Input value={lotSel?.lot || ''} placeholder="—" disabled readOnly /></Champ>
+                      <Champ label="Stock actuel"><Input value={lotSel ? String(lotSel.quantite_stock ?? 0) : ''} placeholder="—" disabled readOnly /></Champ>
+                    </div>
+                  </>
+                );
+              })()}
               <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 18 }}>
                 <Champ label="Quantité à retirer *"><Input type="number" min="1" max="10000" value={retraitForm.quantity} onChange={(e) => setRetraitForm({ ...retraitForm, quantity: e.target.value })} placeholder="1" required /></Champ>
                 <Champ label="Motif"><Input value={retraitForm.reason} onChange={(e) => setRetraitForm({ ...retraitForm, reason: e.target.value })} placeholder="Casse, péremption…" /></Champ>

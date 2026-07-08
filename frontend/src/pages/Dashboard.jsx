@@ -383,7 +383,6 @@ function KpiCard({ label, value, delta, trend, spark, icon, tone = 'accent', onC
           <Icon name={icon} size={13} />
           {label}
         </div>
-        <Icon name="more" size={14} stroke="var(--ink-4)" />
       </div>
       <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
         <div>

@@ -380,6 +380,17 @@ test('Pose → décrément automatique du stock (implant + lot)', siServeur(asyn
     assert.equal(apres.quantite_stock, avant.quantite_stock - 1, 'la pose doit consommer 1 unité du lot');
 }));
 
+// S1.1 : patient créé mais NON activé → message clair (409) au lieu de "email inexistant" (404).
+test('request-otp : patient non activé → 409 needs_activation + email_sent exposé', siServeur(async (t) => {
+    const em = `pat.na.${uniq}@test.local`;
+    const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Non', nom: 'Active', email: em, civility: 1, adresse: 'x', telephone: '0102030405', date_naissance: '1990-01-01', pays: 'France' } });
+    if (cp.status !== 201) return t.skip('création patient KO');
+    assert.equal(typeof cp.json.email_sent, 'boolean', 'la réponse patient expose email_sent');
+    const r = await api('POST', '/api/patient/login/request-otp', { body: { email: em } });
+    assert.ok([409, 503].includes(r.status), `status=${r.status} ${JSON.stringify(r.json)}`);
+    if (r.status === 409) assert.equal(r.json.needs_activation, true, 'doit signaler needs_activation');
+}));
+
 // ───────────────────── ACCÈS PAR ACTE (cloisonnement praticien) ─────────────────────
 // Le praticien ne doit voir QUE les poses qu'il a lui-même réalisées (f_sysdoctor).
 test('Détail patient : le praticien ne voit QUE ses propres actes', siServeur(async () => {

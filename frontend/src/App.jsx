@@ -29,6 +29,7 @@ import Abonnement from './pages/Abonnement';
 import AbonnementInscription from './pages/AbonnementInscription';
 import AbonnementPaiement from './pages/AbonnementPaiement';
 import Feedback from './pages/Feedback';
+import Contact from './pages/Contact';
 import Articles from './pages/Articles';
 import ArticleDetail from './pages/ArticleDetail';
 import Login from './pages/Login';
@@ -150,6 +151,7 @@ function App() {
             <Route path="/profil" element={<Profile />} />
             <Route path="/parametres" element={<Settings />} />
             <Route path="/feedback" element={<Feedback />} />
+            <Route path="/contact" element={<Contact />} />
             <Route path="/articles" element={<Articles />} />
             <Route path="/articles/:id" element={<ArticleDetail />} />
             <Route path="/mentions-legales" element={<MentionsLegales />} />
@@ -214,6 +216,7 @@ function App() {
                 <Route path="/abonnement" element={<Abonnement onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/abonnement/paiement" element={<AbonnementPaiement onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/feedback" element={<Feedback onOpenCmdK={() => setCmdkOpen(true)} />} />
+                <Route path="/contact" element={<Contact onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/articles" element={<Articles onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/articles/:id" element={<ArticleDetail onOpenCmdK={() => setCmdkOpen(true)} />} />
                 <Route path="/mentions-legales" element={<MentionsLegales />} />

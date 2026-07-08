@@ -24,6 +24,7 @@ export default function Sidebar() {
 
   const secondary = [
     ...(isAdmin ? [{ to: '/admin', label: 'Administration', icon: 'shield' }] : []),
+    { to: '/contact',    label: 'Contact',         icon: 'mail' },
     { to: '/feedback',   label: 'Aide & Feedback', icon: 'help' },
     { to: '/parametres', label: 'Paramètres',      icon: 'settings' },
   ];
