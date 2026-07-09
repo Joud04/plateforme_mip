@@ -43,6 +43,12 @@ backend/uploads/*
 # Artefacts de test navigateur (Playwright MCP)
 .playwright-mcp/
 
+# Playwright E2E — rapports et résultats (browsers installés hors repo)
+frontend/test-results/
+frontend/playwright-report/
+test-results/
+playwright-report/
+
 # Python — caches
 __pycache__/
 *.pyc

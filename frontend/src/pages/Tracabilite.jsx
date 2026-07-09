@@ -8,6 +8,14 @@ import { Button, Card, Badge, Input, BackButton, useToast } from '../components/
 import { DocVerificationBadge } from '../components/DocVerification';
 import { API_URL } from '../lib/api';
 
+// 🛡️ Parse tolérant du champ doc_verification (peut arriver en objet, en JSON string,
+//    ou en chaîne corrompue). Ne jette JAMAIS — renvoie null si illisible.
+function parseVerification(v) {
+  if (!v) return null;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(v); } catch { return null; }
+}
+
 const wfSelectStyle = {
   width: '100%', padding: '10px 12px',
   background: 'var(--surface)', color: 'var(--ink-1)',
@@ -249,8 +257,8 @@ export default function Tracabilite({ onOpenCmdK }) {
           <>
             <BackButton />
             <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={exporterPDF}>Export PDF</Button>
-            {/* 📎 Événement → icône + handler d'upload de document (remplace l'ancien lien texte). */}
-            <Button variant="secondary" leading={<Icon name="upload" size={14} />} onClick={() => navigate('/ajouter-documents')}>Ajouter un document</Button>
+            {/* 📎 Ancien « ajouter un événement » → icône d'upload explicite + libellé « Document ». */}
+            <Button variant="secondary" leading={<Icon name="upload" size={14} />} onClick={() => navigate('/ajouter-documents')} title="Téléverser un document de traçabilité">Document</Button>
             {/* 🔦 Bouton "Scanner" = élément le plus visible : grand, accent, hover contrasté.
                  La couleur suit le thème de la section active (--accent). */}
             <button
@@ -394,7 +402,9 @@ export default function Tracabilite({ onOpenCmdK }) {
                   )}
                   <DocVerificationBadge verification={item.doc_verification} compact />
                   {item.attached_doc_url && (() => {
-                    const v = item.doc_verification && (typeof item.doc_verification === 'string' ? JSON.parse(item.doc_verification) : item.doc_verification);
+                    // 🛡️ Parsing défensif : une chaîne doc_verification malformée ne doit JAMAIS
+                    //    casser le rendu du registre (bug de scan/traçabilité). On tolère l'échec.
+                    const v = parseVerification(item.doc_verification);
                     const aBesoinRecheck = !v || v.status === 'erreur' || v.status === 'non_lisible';
                     if (!aBesoinRecheck) return null;
                     return (

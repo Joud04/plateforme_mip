@@ -6,6 +6,7 @@ import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
 import { Button, Card, Badge, Input, BackButton, useToast } from '../components/primitives';
 import { API_URL } from '../lib/api';
+import { calculerRetraitStock } from '../lib/stock';
 
 // 📦 Page "Gestion Stock" (ex-Biomatériaux) — stock cloisonné par cabinet.
 //    Fonctions : réception de lots (référence existante OU saisie manuelle d'une
@@ -166,10 +167,10 @@ export default function GestionStock({ onOpenCmdK }) {
     e.preventDefault();
     const lot = materiaux.find((m) => String(m.stock_id) === String(retraitForm.stock_id));
     if (!lot) { push('Sélectionnez un lot.', { tone: 'warn' }); return; }
-    const retire = parseInt(retraitForm.quantity, 10);
-    if (!Number.isInteger(retire) || retire < 1) { push('Quantité à retirer invalide.', { tone: 'warn' }); return; }
-    const actuel = lot.quantite_stock || 0;
-    const nouvelle = Math.max(0, actuel - retire);
+    // 📉 Calcul pur (cf lib/stock.js) — plafonne à 0, valide la quantité.
+    const calc = calculerRetraitStock(lot.quantite_stock || 0, retraitForm.quantity);
+    if (!calc.ok) { push('Quantité à retirer invalide.', { tone: 'warn' }); return; }
+    const { nouvelle, retire } = calc;
     setRetraitSaving(true);
     try {
       const token = localStorage.getItem('token');

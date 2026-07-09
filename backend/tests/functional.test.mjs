@@ -441,6 +441,31 @@ test('Praticien tiers → aucune visibilité sur le dossier d’un confrère (�
     assert.notEqual(r.status, 200, `le confrère ne doit pas voir le dossier (reçu ${r.status})`);
 }));
 
+// 🎯 Actes tracés 100% visibles : l'admin (superutilisateur) voit TOUS les actes du
+//    patient dans /api/patients/:id, avec les champs nécessaires au rendu (pas de mapping manquant).
+test('Actes tracés : admin voit tous les actes du patient (mapping complet)', siServeur(async (t) => {
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: S.adminToken });
+    assert.equal(r.status, 200, `admin doit voir le dossier (reçu ${r.status})`);
+    const implants = r.json?.implants;
+    assert.ok(Array.isArray(implants), 'le détail patient doit exposer un tableau "implants"');
+    if (implants.length === 0) return t.skip('aucun acte tracé sur ce patient');
+    // Champs indispensables au rendu de la section "Actes tracés" côté front.
+    for (const acte of implants) {
+        assert.ok('tooth_palmer_number' in acte, 'champ dent manquant (mapping)');
+        assert.ok('batch_number' in acte, 'champ lot manquant (mapping)');
+        assert.ok('date_treatment' in acte, 'champ date manquant (mapping)');
+        assert.ok('expiry_date' in acte, 'champ péremption manquant (mapping)');
+    }
+}));
+
+// Le patient voit son propre historique global d'actes (vue passeport complète).
+test('Actes tracés : le patient voit son historique global', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de token patient');
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: S.patientToken });
+    assert.equal(r.status, 200);
+    assert.ok(Array.isArray(r.json?.implants), 'le patient doit recevoir son tableau d\'actes');
+}));
+
 // ───────────────────────── DOCUMENTS GÉNÉRAUX ─────────────────────────
 test('POST /api/upload-document (document général) puis recheck/delete', siServeur(async (t) => {
     const form = new FormData();

@@ -1,0 +1,79 @@
+// 🎭 Scénario E2E « live » — parcours praticien/admin sur une fiche patient.
+//    Démontre visuellement (mode --headed --slowMo) les 4 tickets « À valider » :
+//      1. Actes tracés visibles sur la fiche patient.
+//      2. Scan implant EN CONTEXTE (modale, pas de redirection) + pré-remplissage marque.
+//      3. Bouton « Document » (icône d'upload) sur la traçabilité.
+//      4. Vue passeport global du patient.
+//
+//    Pré-requis : stack Docker sur http://localhost:8080 + admin seedé
+//      (admin@mip.test / AdminTest2026!).
+//    Lancement : npx playwright test e2e/patient-flow.spec.js --headed
+import { test, expect } from '@playwright/test';
+
+const ADMIN = { email: 'admin@mip.test', password: 'AdminTest2026!' };
+
+// 🔐 Authentifie via l'API puis injecte le token dans localStorage (login SPA).
+async function connecter(page, creds) {
+  await page.goto('/login');
+  const user = await page.evaluate(async (c) => {
+    const r = await fetch('/api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      credentials: 'include', body: JSON.stringify(c),
+    });
+    if (!r.ok) throw new Error('login HTTP ' + r.status);
+    const j = await r.json();
+    localStorage.setItem('token', j.token);
+    localStorage.setItem('user', JSON.stringify(j.user));
+    return j.user;
+  }, creds);
+  return user;
+}
+
+// 📋 Récupère un patient de test (Claude Noujeim si présent, sinon le premier).
+async function choisirPatient(page) {
+  return await page.evaluate(async () => {
+    const r = await fetch('/api/patients', {
+      headers: { Authorization: 'Bearer ' + localStorage.getItem('token') },
+      credentials: 'include',
+    });
+    const list = await r.json();
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const cible = list.find((p) =>
+      `${p.first_name} ${p.last_name}`.toLowerCase().includes('noujeim')) || list[0];
+    return { id: cible.id, name: `${cible.first_name} ${cible.last_name}`.trim() };
+  });
+}
+
+test('Parcours patient : actes tracés, scan en contexte, document, passeport', async ({ page }) => {
+  // 1️⃣ Connexion admin/praticien
+  const user = await connecter(page, ADMIN);
+  expect(user).toBeTruthy();
+
+  const patient = await choisirPatient(page);
+  test.skip(!patient, 'Aucun patient de test disponible dans la base.');
+
+  // 2️⃣ Fiche patient
+  await page.goto(`/patients/${patient.id}`);
+  await expect(page.getByText(/Actes tracés/i)).toBeVisible();
+
+  // 3️⃣ Scan implant EN CONTEXTE — la modale s'ouvre, PAS de redirection.
+  await page.getByRole('button', { name: /Scanner un implant/i }).click();
+  // Sous-titre unique de la modale (« Fiche de pose · <Nom patient> ») → évite la
+  // collision avec les actes « Fiche de Pose » listés dans le dossier.
+  await expect(page.getByText(/Fiche de pose ·/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Valider la pose/i })).toBeVisible();
+  // Champ Marque présent (pré-rempli après sélection d'un implant).
+  await expect(page.getByText(/Marque de l'implant/i)).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(`/patients/${patient.id}`); // aucune navigation
+  // Ferme la modale.
+  await page.getByRole('button', { name: /^Annuler$/ }).first().click();
+
+  // 4️⃣ Traçabilité : bouton « Document » (icône upload) + registre rendu sans crash.
+  await page.goto('/tracabilite');
+  await expect(page.getByRole('button', { name: /^Document$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Scanner$/ })).toBeVisible();
+
+  // 5️⃣ Vue passeport global du patient (historique complet).
+  await page.goto(`/passport/view/${patient.id}`);
+  await expect(page.getByText(/[Pp]asseport/).first()).toBeVisible();
+});

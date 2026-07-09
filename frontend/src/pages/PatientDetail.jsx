@@ -322,7 +322,7 @@ export default function PatientDetail({ onOpenCmdK }) {
           <Card padded={false}>
             <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Dossier implantaire</div>
+                <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Actes tracés</div>
                 <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>
                   {implants.length} implant{implants.length > 1 ? 's' : ''} tracé{implants.length > 1 ? 's' : ''}
                 </div>

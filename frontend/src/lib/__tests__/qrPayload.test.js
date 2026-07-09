@@ -91,6 +91,26 @@ describe('parserQR — cas limites', () => {
         expect(r.format).toBe('hibc');
         expect(r.champs.reference).toBeTruthy();
     });
+
+    // 🛡️ Ticket "Scan Traçabilité" : le parser ne doit JAMAIS lever d'exception
+    //    (JSON malformé, types inattendus) — il retombe proprement sur un format lisible.
+    it('JSON malformé → ne jette pas, bascule sur un autre format ou inconnu', () => {
+        expect(() => parserQR('{"ref":"XYZ", lot:}')).not.toThrow();
+        const r = parserQR('{"ref":"XYZ", lot:}');
+        expect(r).toHaveProperty('format');
+        expect(r).toHaveProperty('champs');
+        expect(r).toHaveProperty('brut');
+    });
+    it('entrées non-string (number/objet/undefined) → ne jettent pas', () => {
+        expect(() => parserQR(42)).not.toThrow();
+        expect(() => parserQR({})).not.toThrow();
+        expect(() => parserQR(undefined)).not.toThrow();
+        expect(parserQR(undefined).format).toBe('vide');
+    });
+    it('accolade ouvrante seule → pas de crash, format inconnu', () => {
+        const r = parserQR('{');
+        expect(r.format).toBe('inconnu');
+    });
 });
 
 describe('LIBELLES_CHAMPS', () => {
