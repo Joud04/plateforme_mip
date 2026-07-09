@@ -9,6 +9,7 @@ import Icon from '../components/Icon';
 import { Button, Card, Badge, Avatar, Input, IconButton, BackButton, useToast } from '../components/primitives';
 import { DocVerificationBadge } from '../components/DocVerification';
 import DentalChart from '../components/DentalChart';
+import FichePoseModal from '../components/FichePoseModal';
 import { API_URL } from '../lib/api';
 
 export default function PatientDetail({ onOpenCmdK }) {
@@ -25,6 +26,7 @@ export default function PatientDetail({ onOpenCmdK }) {
   const [selectionDocs, setSelectionDocs] = useState(new Set());
   const [exportEnCours, setExportEnCours] = useState(false);
   const [toothSel, setToothSel] = useState('');   // 🦷 dent sélectionnée sur le schéma interactif
+  const [poseOpen, setPoseOpen] = useState(false); // 🔍 fiche de pose en contexte (pas de redirection)
 
   // 🪪 QR du passeport : URL sécurisée vers le dossier dynamique du patient. Le périmètre
   //    (patient = vue globale / praticien = accès par acte) est appliqué côté backend au fetch.
@@ -47,42 +49,45 @@ export default function PatientDetail({ onOpenCmdK }) {
     fontSize: 13, outline: 'none', height: 36,
   };
 
-  useEffect(() => {
-    const fetchDetail = async () => {
-      try {
-        const token = localStorage.getItem('token');
-        const res = await fetch(`${API_URL}/api/patients/${id}`, {
-          credentials: 'include',
-          headers: { 'Authorization': `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setPatient(data);
+  // 🔄 Rechargement du dossier — extrait pour pouvoir rafraîchir après une pose en contexte.
+  const fetchDetail = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/patients/${id}`, {
+        credentials: 'include',
+        headers: { 'Authorization': `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPatient(data);
 
-          let formattedDate = '';
-          if (data.date_birth || data.date_naissance) {
-            formattedDate = new Date(data.date_birth || data.date_naissance).toISOString().split('T')[0];
-          }
-
-          setFormData({
-            first_name: data.first_name || data.prenom || '',
-            last_name: data.last_name || data.nom || '',
-            email: data.email || '',
-            civility: data.civility != null ? String(data.civility) : '',
-            phone: data.phone || data.telephone || '',
-            address: data.address || '',
-            city: data.city || '',
-            zip_code: data.zip_code || '',
-            date_birth: formattedDate,
-          });
+        let formattedDate = '';
+        if (data.date_birth || data.date_naissance) {
+          formattedDate = new Date(data.date_birth || data.date_naissance).toISOString().split('T')[0];
         }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+
+        setFormData({
+          first_name: data.first_name || data.prenom || '',
+          last_name: data.last_name || data.nom || '',
+          email: data.email || '',
+          civility: data.civility != null ? String(data.civility) : '',
+          phone: data.phone || data.telephone || '',
+          address: data.address || '',
+          city: data.city || '',
+          zip_code: data.zip_code || '',
+          date_birth: formattedDate,
+        });
       }
-    };
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchDetail();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -227,8 +232,8 @@ export default function PatientDetail({ onOpenCmdK }) {
             {!isEditing ? (
               <Button variant="secondary" leading={<Icon name="edit" size={13} />} onClick={() => setIsEditing(true)}>Modifier</Button>
             ) : null}
-            {/* 🔍 Scanner un implant et le relier à ce patient. */}
-            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => navigate(`/scanner-implant?patient=${id}`)}>Scanner un implant</Button>
+            {/* 🔍 Scanner un implant → fiche de pose EN CONTEXTE (modale), sans quitter le dossier. */}
+            <Button variant="secondary" leading={<Icon name="qr" size={13} />} onClick={() => setPoseOpen(true)}>Scanner un implant</Button>
             {/* 🪪 Passeport implantaire PDF + QR (scan on-the-go). */}
             <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={genererPasseport}>Passeport</Button>
             {/* 🔗 Contexte patient : le dossier courant est pré-lié à l'upload (pas de re-sélection). */}
@@ -486,6 +491,15 @@ export default function PatientDetail({ onOpenCmdK }) {
           )}
         </Card>
       </div>
+
+      {/* 🔍 Fiche de pose en contexte — validation = acte au passeport + décrément stock auto */}
+      <FichePoseModal
+        open={poseOpen}
+        patientId={id}
+        patientName={fullName}
+        onClose={() => setPoseOpen(false)}
+        onSuccess={fetchDetail}
+      />
     </div>
   );
 }

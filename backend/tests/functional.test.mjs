@@ -264,6 +264,25 @@ test('GET /api/biomateriaux → 200', siServeur(async () => {
     assert.equal((await api('GET', '/api/biomateriaux', { token: S.docToken })).status, 200);
 }));
 
+// 👑 Superutilisateur : l'admin peut ajuster un lot (pas de "Réservé aux praticiens").
+test('PUT /api/biomateriaux/stock/:id (admin) → autorisé, pas 400 praticiens', siServeur(async (t) => {
+    const liste = await api('GET', '/api/biomateriaux', { token: S.adminToken });
+    assert.equal(liste.status, 200, 'admin doit pouvoir lister le stock');
+    const lot = (liste.json || []).find(m => m.stock_id != null);
+    if (!lot) return t.skip('aucun lot avec stock_id');
+    const r = await api('PUT', `/api/biomateriaux/stock/${lot.stock_id}`, { token: S.adminToken, body: { quantity: 3 } });
+    assert.ok([200, 404].includes(r.status), `attendu 200/404, reçu ${r.status} ${JSON.stringify(r.json)}`);
+    assert.notEqual(r.json?.message, 'Réservé aux praticiens.', 'admin ne doit jamais être bloqué');
+}));
+
+// 👑 Superutilisateur : l'admin peut réceptionner un lot (pas de blocage praticien).
+test('POST /api/biomateriaux/stock (admin) → autorisé', siServeur(async (t) => {
+    if (!S.implantId) return t.skip('pas d\'implant');
+    const r = await api('POST', '/api/biomateriaux/stock', { token: S.adminToken, body: { f_sysimplant: S.implantId, batch_number: `ADM${uniq}`, expiry_date: '2031-01-31', quantity: 2, comment: 'admin' } });
+    assert.ok([200, 201].includes(r.status), `attendu 200/201, reçu ${r.status} ${JSON.stringify(r.json)}`);
+    assert.notEqual(r.json?.message, 'La réception de stock se fait depuis un compte praticien.', 'admin ne doit jamais être bloqué');
+}));
+
 test('POST /api/biomateriaux/stock validation → 400', siServeur(async () => {
     assert.equal((await api('POST', '/api/biomateriaux/stock', { token: S.docToken, body: {} })).status, 400);
 }));
@@ -480,6 +499,18 @@ test('PUT /api/admin/tickets/:id → 200', siServeur(async (t) => {
     if (!tid) return t.skip('pas de ticket');
     const r = await api('PUT', `/api/admin/tickets/${tid}`, { token: S.adminToken, body: { status: 'resolu', admin_response: 'Traité.' } });
     assert.ok([200, 204].includes(r.status));
+}));
+
+// ⭐ Avis avec note 1-5 → la note est acceptée et restituée (si migration rating appliquée).
+test('POST /api/tickets (avis + rating) → 201 + note restituée', siServeur(async () => {
+    const c = await api('POST', '/api/tickets', { token: S.docToken, body: { type: 'avis', subject: `Avis ${uniq}`, message: 'Très bonne application.', rating: 4 } });
+    assert.ok([200, 201].includes(c.status), `status=${c.status} ${JSON.stringify(c.json)}`);
+    const mine = await api('GET', '/api/tickets/me', { token: S.docToken });
+    assert.equal(mine.status, 200);
+    const avis = (mine.json || []).find(t => t.subject === `Avis ${uniq}`);
+    assert.ok(avis, 'ticket avis retrouvé');
+    // La colonne rating peut ne pas exister (migration non appliquée) → on tolère l'absence.
+    if (avis.rating !== undefined && avis.rating !== null) assert.equal(Number(avis.rating), 4);
 }));
 
 // ───────────────────────── PROFIL ─────────────────────────

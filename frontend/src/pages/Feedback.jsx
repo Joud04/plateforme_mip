@@ -25,6 +25,8 @@ export default function Feedback({ onOpenCmdK }) {
   const [type, setType] = useState('bug');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [rating, setRating] = useState(0);       // ⭐ note 1-5, uniquement pour un avis
+  const [hoverRating, setHoverRating] = useState(0);
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
   const [tickets, setTickets] = useState([]);
   const [chargement, setChargement] = useState(true);
@@ -55,15 +57,18 @@ export default function Feedback({ onOpenCmdK }) {
     setEnvoiEnCours(true);
     try {
       const token = localStorage.getItem('token');
+      // ⭐ La note n'est transmise que pour un avis (1-5).
+      const payload = { type, subject, message };
+      if (type === 'avis' && rating > 0) payload.rating = rating;
       const res = await fetch(`${API_URL}/api/tickets`, {
         credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ type, subject, message }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         push('Ticket envoyé. Notre équipe vous répondra rapidement.', { tone: 'success' });
-        setSubject(''); setMessage('');
+        setSubject(''); setMessage(''); setRating(0);
         charger();
       } else {
         push('Erreur lors de l\'envoi', { tone: 'danger' });
@@ -113,6 +118,36 @@ export default function Feedback({ onOpenCmdK }) {
                 </button>
               ))}
             </div>
+
+            {/* ⭐ Notation par étoiles — affichée uniquement pour « Donner un avis » */}
+            {type === 'avis' && (
+              <div style={{ marginBottom: 14 }}>
+                <label style={labelStyle}>Votre note</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} role="radiogroup" aria-label="Note de 1 à 5 étoiles">
+                  {[1, 2, 3, 4, 5].map((n) => {
+                    const actif = (hoverRating || rating) >= n;
+                    return (
+                      <button
+                        type="button"
+                        key={n}
+                        onClick={() => setRating(n === rating ? 0 : n)}
+                        onMouseEnter={() => setHoverRating(n)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        aria-label={`${n} étoile${n > 1 ? 's' : ''}`}
+                        aria-checked={rating === n}
+                        role="radio"
+                        style={{ background: 'none', border: 'none', padding: 2, cursor: 'pointer', lineHeight: 0, color: actif ? '#f5a623' : 'var(--ink-4)' }}
+                      >
+                        <Icon name="star" size={26} fill={actif ? '#f5a623' : 'none'} stroke={actif ? '#f5a623' : 'currentColor'} />
+                      </button>
+                    );
+                  })}
+                  <span style={{ marginLeft: 8, fontSize: 12.5, color: 'var(--ink-3)' }}>
+                    {rating > 0 ? `${rating}/5` : 'Cliquez pour noter'}
+                  </span>
+                </div>
+              </div>
+            )}
 
             <label style={labelStyle}>Sujet</label>
             <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Résumé en une ligne…" maxLength={200} required style={{ marginBottom: 12 }} />
@@ -166,6 +201,13 @@ export default function Feedback({ onOpenCmdK }) {
                   <div style={{ fontSize: 13, fontWeight: 500 }}>{t.subject}</div>
                   <Badge tone={s.tone} dot>{s.label}</Badge>
                 </div>
+                {t.rating > 0 && (
+                  <div style={{ display: 'flex', gap: 1, marginBottom: 6, color: '#f5a623' }} aria-label={`Note ${t.rating} sur 5`}>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <Icon key={n} name="star" size={14} fill={n <= t.rating ? '#f5a623' : 'none'} stroke={n <= t.rating ? '#f5a623' : 'var(--ink-4)'} />
+                    ))}
+                  </div>
+                )}
                 <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginBottom: 8, whiteSpace: 'pre-wrap' }}>{t.message}</div>
                 {t.admin_response && (
                   <div style={{ marginTop: 8, padding: 10, background: 'var(--accent-bg)', borderRadius: 6, fontSize: 12.5, color: 'var(--ink-2)', borderLeft: '3px solid var(--accent)' }}>

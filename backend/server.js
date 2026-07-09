@@ -230,6 +230,7 @@ const schemas = {
         type: z.enum(['bug', 'question', 'avis', 'autre']).optional(),
         subject: z.string().min(1).max(200),
         message: z.string().min(1).max(5000),
+        rating: z.union([z.number().int().min(1).max(5), z.string().regex(/^[1-5]$/)]).optional(),
     }),
     stock: z.object({
         f_sysimplant: z.union([z.string(), z.number()]),
@@ -317,6 +318,7 @@ const featureFlags = {
     patientCountryName: false,  // patients.country_name (2026-07-06 onboarding) — pays auto-complété
     doctorContact: false,       // doctors.phone / doctors.country_name (2026-07-06 onboarding)
     poseNote: false,            // patient_allx_implant.note_pose — commentaire libre du praticien (2026-07-08)
+    ticketsRating: false,       // tickets.rating — note 1-5 pour un avis (2026-07-09)
 };
 
 async function detecterColonne(table, colonne) {
@@ -337,6 +339,7 @@ async function detecterTable(table) {
     featureFlags.stockByDoctor         = await detecterColonne('implant_allx_stock', 'f_sysdoctor');
     featureFlags.patientActivationCode = await detecterColonne('patients', 'activation_code');
     featureFlags.ticketsTable          = await detecterTable('tickets');
+    featureFlags.ticketsRating         = await detecterColonne('tickets', 'rating');
     featureFlags.articlesTable         = await detecterTable('articles');
     featureFlags.auditLogTable         = await detecterTable('audit_log');
     featureFlags.docVerification       = await detecterColonne('patient_allx_implant', 'doc_verification');
@@ -491,6 +494,12 @@ const isAdmin = (req, res, next) => {
         res.status(403).json({ message: "Accès refusé. Cette zone est réservée aux Administrateurs." });
     }
 };
+
+// 👑 Prédicat superutilisateur : l'admin (ni docteur ni patient) a un accès global à
+//    toutes les fonctionnalités métier (stock, poses, inventaire). Il ne doit JAMAIS être
+//    bloqué par un contrôle "Réservé aux praticiens". Utilisé pour lever le cloisonnement
+//    cabinet sur les endpoints stock lorsqu'un admin agit.
+const estAdmin = (user) => !!user && !user.f_sysdoctor && !user.f_syspatient;
 
 // ==========================================
 // 💳 VIGILE D'ABONNEMENT (RÉSERVÉ AUX DOCTEURS NON-ABONNÉS)
@@ -2919,7 +2928,8 @@ app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription
     const sterilisation = sterilization_date && String(sterilization_date).trim() ? sterilization_date : null;
 
     if (syspatient) return res.status(403).json({ message: "Accès refusé." });
-    if (!sysdoctor) return res.status(400).json({ message: "La réception de stock se fait depuis un compte praticien." });
+    // 👑 L'admin (superutilisateur) peut réceptionner du stock sans être rattaché à un cabinet.
+    if (!sysdoctor && !estAdmin(req.user)) return res.status(400).json({ message: "La réception de stock se fait depuis un compte praticien." });
 
     const qty = parseInt(quantity, 10);
     if (!Number.isInteger(qty) || qty < 1 || qty > 10000) {
@@ -2941,7 +2951,7 @@ app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription
         if (batch_number && expiry_date) {
             const whereDoctor = featureFlags.stockByDoctor ? 'AND f_sysdoctor = ?' : '';
             const paramsDedup = featureFlags.stockByDoctor
-                ? [f_sysimplant, batch_number, expiry_date, sysdoctor]
+                ? [f_sysimplant, batch_number, expiry_date, sysdoctor || null]
                 : [f_sysimplant, batch_number, expiry_date];
             const [existants] = await pool.query(
                 `SELECT id, quantity FROM implant_allx_stock
@@ -2973,7 +2983,7 @@ app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription
         const vals = ['CURDATE()', '?', '?', '?'];
         const params = [f_sysimplant, batch_number, expiry_date];
         if (featureFlags.stockSterilization) { cols.push('sterilization_date'); vals.push('?'); params.push(sterilisation); }
-        if (featureFlags.stockByDoctor)      { cols.push('f_sysdoctor');        vals.push('?'); params.push(sysdoctor); }
+        if (featureFlags.stockByDoctor)      { cols.push('f_sysdoctor');        vals.push('?'); params.push(sysdoctor || null); }
         cols.push('quantity', 'comment', 'f_user_insert', 'datetime_insert');
         vals.push('?', '?', '?', 'NOW()');
         params.push(qty, comment || null, userId);
@@ -2992,7 +3002,8 @@ app.post('/api/biomateriaux/stock', authenticateToken, requireActiveSubscription
 app.post('/api/biomateriaux/threshold', authenticateToken, requireActiveSubscription, async (req, res) => {
     const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
     if (syspatient) return res.status(403).json({ message: "Accès refusé." });
-    if (!sysdoctor) return res.status(400).json({ message: "Réservé aux praticiens." });
+    // 👑 L'admin peut définir un seuil ; sans cabinet rattaché, il est stocké au niveau global (f_sysdoctor NULL).
+    if (!sysdoctor && !estAdmin(req.user)) return res.status(400).json({ message: "Réservé aux praticiens." });
     const implantId = parseInt(req.body?.f_sysimplant, 10);
     const seuil = parseInt(req.body?.min_quantity, 10);
     if (!Number.isInteger(implantId)) return res.status(400).json({ message: "Implant invalide." });
@@ -3004,7 +3015,7 @@ app.post('/api/biomateriaux/threshold', authenticateToken, requireActiveSubscrip
             `INSERT INTO implant_doctor_stock (f_sysimplant, f_sysdoctor, min_quantity)
              VALUES (?, ?, ?)
              ON DUPLICATE KEY UPDATE min_quantity = VALUES(min_quantity)`,
-            [implantId, sysdoctor, seuil]
+            [implantId, sysdoctor || null, seuil]
         );
         res.json({ message: "Seuil critique mis à jour.", f_sysimplant: implantId, min_quantity: seuil });
     } catch (err) {
@@ -3019,7 +3030,9 @@ app.put('/api/biomateriaux/stock/:id', authenticateToken, requireActiveSubscript
     audit('update_stock', 'stock', req => req.params.id), async (req, res) => {
     const { id: userId, f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
     if (syspatient) return res.status(403).json({ message: "Accès refusé." });
-    if (!sysdoctor) return res.status(400).json({ message: "Réservé aux praticiens." });
+    // 👑 L'admin (superutilisateur) peut ajuster N'IMPORTE quel lot, tous cabinets confondus.
+    const admin = estAdmin(req.user);
+    if (!sysdoctor && !admin) return res.status(400).json({ message: "Réservé aux praticiens." });
     const stockId = parseInt(req.params.id, 10);
     const qty = parseInt(req.body?.quantity, 10);
     if (!Number.isInteger(stockId)) return res.status(400).json({ message: "Lot invalide." });
@@ -3028,8 +3041,10 @@ app.put('/api/biomateriaux/stock/:id', authenticateToken, requireActiveSubscript
     }
     try {
         // 🛡️ Cloisonnement cabinet : le docteur ne peut ajuster que ses propres lots.
-        const whereDoctor = featureFlags.stockByDoctor ? 'AND f_sysdoctor = ?' : '';
-        const params = featureFlags.stockByDoctor ? [stockId, sysdoctor] : [stockId];
+        //    👑 L'admin n'est pas cloisonné : il édite le lot quel que soit le cabinet.
+        const cloisonner = featureFlags.stockByDoctor && !admin;
+        const whereDoctor = cloisonner ? 'AND f_sysdoctor = ?' : '';
+        const params = cloisonner ? [stockId, sysdoctor] : [stockId];
         const [lot] = await pool.query(
             `SELECT id FROM implant_allx_stock WHERE id = ? ${whereDoctor} LIMIT 1`, params
         );
@@ -3160,17 +3175,24 @@ app.post('/api/tickets', authenticateToken, valider(schemas.ticket), async (req,
     if (!featureFlags.ticketsTable) {
         return res.status(503).json({ message: "Migration tickets.sql non appliquée." });
     }
-    const { type, subject, message } = req.body;
+    const { type, subject, message, rating } = req.body;
     if (!subject || !message) {
         return res.status(400).json({ message: "Sujet et message requis." });
     }
     const validTypes = ['bug', 'question', 'avis', 'autre'];
     const ticketType = validTypes.includes(type) ? type : 'autre';
+    // ⭐ Note 1-5 : uniquement pour un avis, et seulement si la colonne existe (migration appliquée).
+    const note = parseInt(rating, 10);
+    const noteValide = ticketType === 'avis' && Number.isInteger(note) && note >= 1 && note <= 5 ? note : null;
 
     try {
+        const cols = ['f_user', 'type', 'subject', 'message'];
+        const vals = ['?', '?', '?', '?'];
+        const params = [req.user.id, ticketType, subject.slice(0, 200), message.slice(0, 5000)];
+        if (featureFlags.ticketsRating) { cols.push('rating'); vals.push('?'); params.push(noteValide); }
         const [result] = await pool.query(
-            'INSERT INTO tickets (f_user, type, subject, message) VALUES (?, ?, ?, ?)',
-            [req.user.id, ticketType, subject.slice(0, 200), message.slice(0, 5000)]
+            `INSERT INTO tickets (${cols.join(', ')}) VALUES (${vals.join(', ')})`,
+            params
         );
         res.status(201).json({ message: "Ticket envoyé. Notre équipe vous répondra rapidement.", id: result.insertId });
     } catch (error) {
@@ -3183,8 +3205,9 @@ app.post('/api/tickets', authenticateToken, valider(schemas.ticket), async (req,
 app.get('/api/tickets/me', authenticateToken, async (req, res) => {
     if (!featureFlags.ticketsTable) return res.json([]);
     try {
+        const colRating = featureFlags.ticketsRating ? ', rating' : '';
         const [tickets] = await pool.query(
-            `SELECT id, type, subject, message, status, admin_response, datetime_insert, datetime_update
+            `SELECT id, type, subject, message, status, admin_response, datetime_insert, datetime_update${colRating}
              FROM tickets WHERE f_user = ? ORDER BY datetime_insert DESC`,
             [req.user.id]
         );
