@@ -24,6 +24,41 @@ export default function PatientPortal() {
   const userStr = localStorage.getItem('user');
   const currentUser = userStr ? JSON.parse(userStr) : null;
 
+  // 📧 Envoi de mon passeport implantaire par email (ex. : à un laboratoire ou un confrère).
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailDest, setMailDest] = useState('');
+  const [mailBusy, setMailBusy] = useState(false);
+
+  const envoyerMonPasseport = async (e) => {
+    e.preventDefault();
+    const dest = mailDest.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(dest)) {
+      push('Adresse email invalide.', { tone: 'warn' });
+      return;
+    }
+    setMailBusy(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/patients/${currentUser?.f_syspatient}/passport/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ email: dest }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 202) {
+        push(data.message || "Envoi impossible.", { tone: 'danger' });
+        return;
+      }
+      push(data.sent ? `Passeport envoyé à ${dest}.` : "Email indisponible pour le moment.", { tone: data.sent ? 'success' : 'warn' });
+      setMailOpen(false); setMailDest('');
+    } catch {
+      push('Serveur injoignable.', { tone: 'danger' });
+    } finally {
+      setMailBusy(false);
+    }
+  };
+
   useEffect(() => {
     const charger = async () => {
       try {
@@ -291,8 +326,24 @@ export default function PatientPortal() {
               <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Mon dossier</div>
               <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Passeport implantaire</div>
             </div>
-            <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={exporterCarteImplant}>Télécharger ma carte</Button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={exporterCarteImplant}>Télécharger ma carte</Button>
+              {/* 📧 Transmettre mon passeport à un laboratoire, un praticien ou un proche. */}
+              <Button variant="secondary" leading={<Icon name="mail" size={13} />} onClick={() => setMailOpen(true)}>Envoyer par mail</Button>
+            </div>
           </div>
+
+          {mailOpen && (
+            <form onSubmit={envoyerMonPasseport} style={{ marginBottom: 12, padding: 14, background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="email" required value={mailDest} onChange={(e) => setMailDest(e.target.value)}
+                placeholder="destinataire@exemple.fr" maxLength={120}
+                style={{ flex: '1 1 240px', height: 36, padding: '0 12px', background: 'var(--surface)', color: 'var(--ink-1)', border: '1px solid var(--border-2)', borderRadius: 8, fontSize: 13, outline: 'none', fontFamily: 'inherit' }}
+              />
+              <Button type="submit" disabled={mailBusy} leading={<Icon name="share" size={13} />}>{mailBusy ? 'Envoi…' : 'Envoyer'}</Button>
+              <Button type="button" variant="secondary" onClick={() => setMailOpen(false)}>Annuler</Button>
+            </form>
+          )}
 
           <Card padded={false}>
             <div style={{

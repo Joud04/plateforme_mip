@@ -28,6 +28,12 @@ export default function PatientDetail({ onOpenCmdK }) {
   const [toothSel, setToothSel] = useState('');   // 🦷 dent sélectionnée sur le schéma interactif
   const [poseOpen, setPoseOpen] = useState(false); // 🔍 fiche de pose en contexte (pas de redirection)
 
+  // 📧 Envoi du passeport par email (labo, patient, confrère…)
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailDest, setMailDest] = useState('');
+  const [mailMot, setMailMot] = useState('');
+  const [mailBusy, setMailBusy] = useState(false);
+
   // 🪪 QR du passeport : URL sécurisée vers le dossier dynamique du patient. Le périmètre
   //    (patient = vue globale / praticien = accès par acte) est appliqué côté backend au fetch.
   const qrCanvasRef = useRef(null);
@@ -179,6 +185,45 @@ export default function PatientDetail({ onOpenCmdK }) {
   // 🖼️ Documents de type image (panoramique / radio) → section imagerie en bas de page.
   const imageDocs = implants.filter((im) => im.attached_doc_url && /\.(png|jpe?g)$/i.test(im.attached_doc_url));
 
+  // 📧 Envoie le passeport implantaire (lien sécurisé) à une adresse email — labo, patient,
+  //    confrère. Sans SMTP configuré, le backend renvoie un lien de repli exploitable
+  //    manuellement (hors production uniquement).
+  const envoyerPasseport = async (e) => {
+    e.preventDefault();
+    const dest = mailDest.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(dest)) {
+      push('Adresse email invalide.', { tone: 'warn' });
+      return;
+    }
+    setMailBusy(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/api/patients/${id}/passport/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ email: dest, message: mailMot.trim() || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 202) {
+        push(data.message || "Envoi impossible.", { tone: 'danger' });
+        return;
+      }
+      if (data.sent) {
+        push(`Passeport envoyé à ${dest}.`, { tone: 'success' });
+      } else {
+        // Repli : pas de SMTP → on informe et on journalise le lien pour transmission manuelle.
+        push("Email indisponible — lien de partage affiché dans la console serveur.", { tone: 'warn' });
+        if (data.fallback_link) console.log('🔗 Lien passeport :', data.fallback_link);
+      }
+      setMailOpen(false); setMailDest(''); setMailMot('');
+    } catch {
+      push('Serveur injoignable.', { tone: 'danger' });
+    } finally {
+      setMailBusy(false);
+    }
+  };
+
   // 🪪 Génère un passeport implantaire PDF avec QR code (lien vers le dossier) pour scan
   //    « on-the-go » par un praticien.
   const genererPasseport = async () => {
@@ -278,9 +323,27 @@ export default function PatientDetail({ onOpenCmdK }) {
                 <span style={{ fontSize: 10.5, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#0d9488', background: 'rgba(20,184,166,0.12)', border: '1px solid rgba(20,184,166,0.35)', borderRadius: 999, padding: '2px 9px' }}>Lien sécurisé</span>
                 <span className="mono" style={{ fontSize: 11, color: 'var(--ink-3)', wordBreak: 'break-all' }}>{passportUrl}</span>
               </div>
-              <div style={{ marginTop: 12 }}>
+              <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button variant="secondary" leading={<Icon name="download" size={13} />} onClick={genererPasseport}>Exporter en PDF</Button>
+                {/* 📧 Transmission du passeport à un laboratoire, au patient ou à un confrère. */}
+                <Button variant="secondary" leading={<Icon name="mail" size={13} />} onClick={() => { setMailDest(patient.email || ''); setMailOpen(true); }}>Envoyer par mail</Button>
               </div>
+
+              {/* Formulaire d'envoi — affiché en contexte sous le passeport. */}
+              {mailOpen && (
+                <form onSubmit={envoyerPasseport} style={{ marginTop: 14, padding: 14, background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 10 }}>
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', marginBottom: 6 }}>Destinataire</label>
+                  <Input type="email" required value={mailDest} onChange={(e) => setMailDest(e.target.value)} placeholder="labo@exemple.fr" leading={<Icon name="mail" size={14} />} maxLength={120} />
+                  <label style={{ display: 'block', fontSize: 12.5, fontWeight: 500, color: 'var(--ink-2)', margin: '12px 0 6px' }}>Message (facultatif)</label>
+                  <Input value={mailMot} onChange={(e) => setMailMot(e.target.value)} placeholder="Prothèse à réaliser pour la 26…" maxLength={1000} />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+                    <Button type="button" variant="secondary" onClick={() => setMailOpen(false)}>Annuler</Button>
+                    <Button type="submit" disabled={mailBusy} leading={<Icon name="share" size={13} />}>
+                      {mailBusy ? 'Envoi…' : 'Envoyer le passeport'}
+                    </Button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </Card>

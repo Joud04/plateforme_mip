@@ -240,6 +240,24 @@ const schemas = {
         quantity: z.union([z.number(), z.string().regex(/^\d+$/)]),
         comment: z.string().max(200).optional().nullable(),
     }),
+    // 📇 Annuaire de contacts (laboratoires / partenaires) — au moins une identité exploitable.
+    contact: z.object({
+        type: z.enum(['laboratoire', 'partenaire', 'fournisseur', 'autre']).optional().default('laboratoire'),
+        first_name: z.string().max(60).optional().nullable(),
+        last_name: z.string().max(60).optional().nullable(),
+        company: z.string().max(120).optional().nullable(),
+        email: z.union([z.string().email("Email invalide").max(120), z.literal('')]).optional().nullable(),
+        phone: z.string().max(40).optional().nullable(),
+        note: z.string().max(500).optional().nullable(),
+    }).refine(
+        (c) => !!((c.last_name || '').trim() || (c.company || '').trim()),
+        { message: "Renseignez au moins un nom ou un laboratoire / cabinet." }
+    ),
+    // 📧 Envoi du passeport implantaire par email.
+    passportSend: z.object({
+        email: z.string().email("Email invalide").max(120),
+        message: z.string().max(1000).optional().nullable(),
+    }),
 };
 
 const valider = (schema) => (req, res, next) => {
@@ -319,6 +337,7 @@ const featureFlags = {
     doctorContact: false,       // doctors.phone / doctors.country_name (2026-07-06 onboarding)
     poseNote: false,            // patient_allx_implant.note_pose — commentaire libre du praticien (2026-07-08)
     ticketsRating: false,       // tickets.rating — note 1-5 pour un avis (2026-07-09)
+    contactsTable: false,       // table contacts — annuaire laboratoires/partenaires (2026-07-21)
 };
 
 async function detecterColonne(table, colonne) {
@@ -356,6 +375,7 @@ async function detecterTable(table) {
     featureFlags.patientCountryName    = await detecterColonne('patients', 'country_name');
     featureFlags.doctorContact         = await detecterColonne('doctors', 'phone');
     featureFlags.poseNote              = await detecterColonne('patient_allx_implant', 'note_pose');
+    featureFlags.contactsTable         = await detecterTable('contacts');
     {
         // Détecte si batch_number est NULLABLE (oui si la migration external_integrations est appliquée)
         try {
@@ -2010,6 +2030,60 @@ function urlInvitation(tokenBrut) {
     return `${base}/activate?token=${encodeURIComponent(tokenBrut)}`;
 }
 
+// 🔗 Lien public du passeport implantaire d'un patient (page /passport/view/:id).
+function urlPasseport(patientId) {
+    const base = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
+    return `${base}/passport/view/${patientId}`;
+}
+
+// 🔑 Provisionne le compte d'accès du patient AU MOMENT de la création du dossier.
+//    ⚠️ Correctif « Accès patient : pas d'accès même avec fiche patient créée » :
+//    auparavant la ligne `users` n'était créée qu'à la consommation du lien magique.
+//    Si l'email d'invitation ne partait pas (SMTP absent), le patient restait sans
+//    compte → connexion par code impossible (« aucun dossier associé »).
+//    On crée donc immédiatement un compte SANS mot de passe (`password` NULL) :
+//      • connexion par code (OTP) opérationnelle tout de suite ;
+//      • connexion par mot de passe refusée tant que l'invitation n'est pas consommée
+//        (cf. garde `!user.password` dans /api/login) ;
+//      • l'invitation, quand elle est utilisée, se contente de poser le mot de passe.
+//    Non bloquant : toute erreur est journalisée, la création du patient reste un succès.
+async function provisionnerComptePatient({ patientId, email, prenom, nom }) {
+    const mail = String(email || '').trim();
+    if (!mail) return { cree: false, raison: 'email_absent' };
+    // users.email est un VARCHAR(50) UNIQUE — au-delà, on laisse le flux d'invitation gérer.
+    if (mail.length > 50) return { cree: false, raison: 'email_trop_long' };
+    try {
+        const [dejaPatient] = await pool.query(
+            'SELECT id FROM users WHERE f_syspatient = ? LIMIT 1', [patientId]
+        );
+        if (dejaPatient.length > 0) return { cree: false, raison: 'deja_provisionne' };
+
+        const [dejaEmail] = await pool.query(
+            'SELECT id FROM users WHERE email = ? LIMIT 1', [mail]
+        );
+        if (dejaEmail.length > 0) return { cree: false, raison: 'email_deja_utilise' };
+
+        // users.username est UNIQUE et limité à 25 caractères → suffixe numérique en cas de collision.
+        const base = `${prenom || ''} ${nom || ''}`.trim().slice(0, 25) || mail.split('@')[0].slice(0, 25);
+        for (let essai = 0; essai < 5; essai++) {
+            const username = essai === 0 ? base : `${base.slice(0, 22)}${essai + 1}`;
+            try {
+                await pool.query(
+                    'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, NULL, ?)',
+                    [username, mail, patientId]
+                );
+                return { cree: true, username };
+            } catch (err) {
+                if (err.code !== 'ER_DUP_ENTRY') throw err;
+            }
+        }
+        return { cree: false, raison: 'username_indisponible' };
+    } catch (err) {
+        console.error('⚠️  Provisionnement du compte patient impossible :', err.message);
+        return { cree: false, raison: 'erreur_serveur' };
+    }
+}
+
 // Ajouter un nouveau patient
 app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('create_patient', 'patient'), valider(schemas.patientCreate), async (req, res) => {
     const { prenom, nom, email, civility, telephone, date_naissance, adresse, ville, code_postal } = req.body;
@@ -2065,6 +2139,12 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
             `;
             await pool.query(requeteLiaison, [newPatientId, sysdoctor, userId, userId]);
         }
+
+        // 🔑 Compte d'accès patient créé immédiatement (connexion par code opérationnelle
+        //    sans attendre l'email d'invitation). Voir provisionnerComptePatient().
+        const provision = await provisionnerComptePatient({
+            patientId: newPatientId, email, prenom, nom,
+        });
 
         // 🔑 Génère une invitation (lien magique) si la migration patient_invitations est en place.
         //    Le token brut est renvoyé une seule fois au docteur ; le hash est stocké en BDD.
@@ -2124,6 +2204,7 @@ app.post('/api/patients', authenticateToken, requireActiveSubscription, audit('c
             invitation_url: lienInvitation,        // affiché côté docteur pour transmission manuelle si email absent
             invitation_expires_at: expirationInvitation,
             email_sent: emailEnvoye,               // le front peut afficher le lien si false
+            account_provisioned: provision.cree,   // compte d'accès patient prêt (connexion par code)
         });
     } catch (error) {
         console.error("Erreur lors de l'ajout du patient :", error);
@@ -2204,12 +2285,16 @@ app.post('/api/invitation/consume', limiteurMotDePasse, valider(schemas.invitati
             return res.status(410).json({ message: "Ce lien a expiré. Demandez-en un nouveau à votre praticien." });
         }
 
-        // 🛡️ Pré-vérif : pas déjà de compte attaché à ce patient
+        // 🛡️ Pré-vérif : un compte est-il déjà attaché à ce patient ?
+        //    Deux cas distincts depuis le provisionnement automatique :
+        //      • password NON NULL → espace déjà activé → 409 (comportement historique) ;
+        //      • password NULL     → compte pré-provisionné à la création du dossier :
+        //        l'invitation sert alors à POSER le mot de passe (UPDATE, pas INSERT).
         const [comptesExistants] = await pool.query(
-            'SELECT id FROM users WHERE f_syspatient = ? LIMIT 1',
+            'SELECT id, password FROM users WHERE f_syspatient = ? LIMIT 1',
             [inv.f_syspatient]
         );
-        if (comptesExistants.length > 0) {
+        if (comptesExistants.length > 0 && comptesExistants[0].password) {
             // On marque l'invitation comme consommée pour ne plus l'autoriser
             await pool.query(
                 'UPDATE patient_invitations SET consumed_at = NOW(), consumed_ip = ? WHERE id = ?',
@@ -2217,6 +2302,7 @@ app.post('/api/invitation/consume', limiteurMotDePasse, valider(schemas.invitati
             );
             return res.status(409).json({ message: "Un compte existe déjà pour ce dossier. Utilisez la page de connexion." });
         }
+        const compteAComplet = comptesExistants.length > 0 ? comptesExistants[0] : null;
 
         // Récupère l'email du dossier patient pour le compte (on ne fait pas confiance à un email envoyé par le client)
         const [dossiers] = await pool.query(
@@ -2230,9 +2316,26 @@ app.post('/api/invitation/consume', limiteurMotDePasse, valider(schemas.invitati
 
         const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
-        // Création du compte utilisateur + consommation de l'invitation.
+        // Création (ou complétion) du compte utilisateur + consommation de l'invitation.
         // ✅ Stocke la date de consentement RGPD si la colonne existe.
-        if (featureFlags.userConsentCgu) {
+        if (compteAComplet) {
+            // Compte pré-provisionné : on pose le mot de passe choisi par le patient.
+            // Le nom d'utilisateur est mis à jour si le nouveau est disponible (UNIQUE).
+            const setConsentement = featureFlags.userConsentCgu ? ', consent_cgu_datetime = NOW()' : '';
+            try {
+                await pool.query(
+                    `UPDATE users SET username = ?, password = ?${setConsentement} WHERE id = ?`,
+                    [username, hashedPassword, compteAComplet.id]
+                );
+            } catch (err) {
+                if (err.code !== 'ER_DUP_ENTRY') throw err;
+                // Nom d'utilisateur déjà pris : on garde l'ancien, seul le mot de passe compte.
+                await pool.query(
+                    `UPDATE users SET password = ?${setConsentement} WHERE id = ?`,
+                    [hashedPassword, compteAComplet.id]
+                );
+            }
+        } else if (featureFlags.userConsentCgu) {
             await pool.query(
                 'INSERT INTO users (username, email, password, f_syspatient, consent_cgu_datetime) VALUES (?, ?, ?, ?, NOW())',
                 [username, emailCompte, hashedPassword, inv.f_syspatient]
@@ -2534,6 +2637,17 @@ app.post('/api/login', limiteurAuth, auditLogin, valider(schemas.login), async (
         }
 
         const user = results[0];
+
+        // 🔒 Compte patient pré-provisionné mais sans mot de passe : la connexion par
+        //    mot de passe est refusée tant que le lien d'activation n'a pas été utilisé.
+        //    (bcrypt.compare lèverait une exception sur un hash NULL.)
+        if (!user.password) {
+            return res.status(403).json({
+                needs_activation: true,
+                message: "Votre espace n'est pas encore activé. Utilisez le lien d'activation reçu par email, ou connectez-vous par code à usage unique.",
+            });
+        }
+
         const isPasswordValid = await bcrypt.compare(password, user.password);
 
         if (!isPasswordValid) {
@@ -3275,6 +3389,179 @@ app.put('/api/admin/tickets/:id', authenticateToken, isAdmin, async (req, res) =
 });
 
 // 📊 Statistiques d'activité — poses d'implants par mois (12 derniers mois)
+// 📇 ============================================================
+//    ANNUAIRE DE CONTACTS — laboratoires de prothèse et partenaires
+//    Cloisonnement : un praticien gère SES contacts (f_sysdoctor = le sien) et
+//    consulte en plus l'annuaire commun publié par les admins (f_sysdoctor NULL).
+//    🛡️ Un patient n'a aucun accès à l'annuaire du cabinet.
+// ============================================================
+
+// Portée de lecture selon le rôle (SQL paramétré, jamais de concaténation de valeurs).
+function porteeContacts(user) {
+    if (estAdmin(user)) return { where: '', params: [] };
+    return { where: 'WHERE (f_sysdoctor = ? OR f_sysdoctor IS NULL)', params: [user.f_sysdoctor] };
+}
+
+app.get('/api/contacts', authenticateToken, async (req, res) => {
+    if (!featureFlags.contactsTable) return res.json([]);
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+    try {
+        const { where, params } = porteeContacts(req.user);
+        const [rows] = await pool.query(
+            `SELECT id, f_sysdoctor, type, first_name, last_name, company, email, phone, note,
+                    datetime_insert, datetime_update
+               FROM contacts ${where}
+              ORDER BY company IS NULL, company ASC, last_name ASC, id DESC`,
+            params
+        );
+        res.json(rows);
+    } catch (err) {
+        console.error('Erreur GET /api/contacts :', err);
+        res.status(500).json({ message: "Impossible de charger l'annuaire." });
+    }
+});
+
+app.post('/api/contacts', authenticateToken, audit('create_contact', 'contact'), valider(schemas.contact), async (req, res) => {
+    if (!featureFlags.contactsTable) {
+        return res.status(503).json({ message: "Annuaire indisponible (migration non appliquée)." });
+    }
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+    const { type, first_name, last_name, company, email, phone, note } = req.body;
+    try {
+        const [r] = await pool.query(
+            `INSERT INTO contacts
+                (f_sysdoctor, type, first_name, last_name, company, email, phone, note,
+                 datetime_insert, f_user_insert, datetime_update, f_user_update)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, NOW(), ?)`,
+            [
+                req.user.f_sysdoctor || null, type || 'laboratoire',
+                first_name || null, last_name || null, company || null,
+                email || null, phone || null, note || null,
+                req.user.id, req.user.id,
+            ]
+        );
+        req.auditTargetId = r.insertId;
+        res.status(201).json({ message: "Contact enregistré.", id: r.insertId });
+    } catch (err) {
+        console.error('Erreur POST /api/contacts :', err);
+        res.status(500).json({ message: "Impossible d'enregistrer le contact." });
+    }
+});
+
+app.put('/api/contacts/:id', authenticateToken, audit('update_contact', 'contact', req => req.params.id), valider(schemas.contact), async (req, res) => {
+    if (!featureFlags.contactsTable) {
+        return res.status(503).json({ message: "Annuaire indisponible (migration non appliquée)." });
+    }
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+    const { type, first_name, last_name, company, email, phone, note } = req.body;
+    // 🛡️ Un praticien ne peut modifier que SES contacts ; l'admin n'est pas cloisonné.
+    const cloisonner = !estAdmin(req.user);
+    try {
+        const [r] = await pool.query(
+            `UPDATE contacts
+                SET type = ?, first_name = ?, last_name = ?, company = ?, email = ?, phone = ?, note = ?,
+                    datetime_update = NOW(), f_user_update = ?
+              WHERE id = ?${cloisonner ? ' AND f_sysdoctor = ?' : ''}`,
+            cloisonner
+                ? [type || 'laboratoire', first_name || null, last_name || null, company || null, email || null, phone || null, note || null, req.user.id, req.params.id, req.user.f_sysdoctor]
+                : [type || 'laboratoire', first_name || null, last_name || null, company || null, email || null, phone || null, note || null, req.user.id, req.params.id]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ message: "Contact introuvable." });
+        res.json({ message: "Contact mis à jour." });
+    } catch (err) {
+        console.error('Erreur PUT /api/contacts :', err);
+        res.status(500).json({ message: "Impossible de mettre à jour le contact." });
+    }
+});
+
+app.delete('/api/contacts/:id', authenticateToken, audit('delete_contact', 'contact', req => req.params.id), async (req, res) => {
+    if (!featureFlags.contactsTable) {
+        return res.status(503).json({ message: "Annuaire indisponible (migration non appliquée)." });
+    }
+    if (req.user.f_syspatient) return res.status(403).json({ message: "Accès refusé." });
+    const cloisonner = !estAdmin(req.user);
+    try {
+        const [r] = await pool.query(
+            `DELETE FROM contacts WHERE id = ?${cloisonner ? ' AND f_sysdoctor = ?' : ''}`,
+            cloisonner ? [req.params.id, req.user.f_sysdoctor] : [req.params.id]
+        );
+        if (r.affectedRows === 0) return res.status(404).json({ message: "Contact introuvable." });
+        res.json({ message: "Contact supprimé." });
+    } catch (err) {
+        console.error('Erreur DELETE /api/contacts :', err);
+        res.status(500).json({ message: "Impossible de supprimer le contact." });
+    }
+});
+
+// 📧 ============================================================
+//    ENVOI DU PASSEPORT IMPLANTAIRE PAR EMAIL
+//    Le praticien (lié au patient), le patient lui-même ou l'admin peuvent
+//    transmettre le lien sécurisé du passeport à une adresse (labo, patient…).
+//    🧪 Sans SMTP, le lien est journalisé côté serveur et renvoyé dans la réponse
+//       pour que l'envoi reste réalisable manuellement (jamais en prod publique).
+// ============================================================
+app.post('/api/patients/:id/passport/send', authenticateToken, audit('send_passport', 'patient', req => req.params.id), valider(schemas.passportSend), async (req, res) => {
+    const patientId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(patientId)) return res.status(400).json({ message: "Identifiant patient invalide." });
+    const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;
+    const destinataire = String(req.body.email).trim();
+    const motLibre = String(req.body.message || '').trim();
+
+    try {
+        // 🛡️ Contrôle d'accès identique à GET /api/patients/:id
+        let rows;
+        if (syspatient) {
+            if (patientId !== syspatient) return res.status(403).json({ message: "Accès refusé." });
+            [rows] = await pool.query('SELECT id, first_name, last_name FROM patients WHERE id = ?', [patientId]);
+        } else if (sysdoctor) {
+            [rows] = await pool.query(
+                `SELECT p.id, p.first_name, p.last_name FROM patients p
+                   JOIN patient_allx_doctor pad ON p.id = pad.f_syspatient
+                  WHERE p.id = ? AND pad.f_sysdoctor = ?`,
+                [patientId, sysdoctor]
+            );
+        } else {
+            [rows] = await pool.query('SELECT id, first_name, last_name FROM patients WHERE id = ?', [patientId]);
+        }
+        if (!rows || rows.length === 0) return res.status(404).json({ message: "Patient non trouvé" });
+
+        const p = rows[0];
+        const lien = urlPasseport(patientId);
+        const nomPatient = `${p.first_name || ''} ${p.last_name || ''}`.trim();
+
+        const envoye = await envoyerEmail({
+            to: destinataire,
+            subject: `Passeport implantaire — ${nomPatient}`,
+            html: `
+                <p>Bonjour,</p>
+                <p>Le passeport implantaire de <strong>${escapeHtml(nomPatient)}</strong> vous est transmis
+                   via My Implant Passport.</p>
+                ${motLibre ? `<p style="padding:10px 14px;background:#f4f6f5;border-radius:8px;">${escapeHtml(motLibre)}</p>` : ''}
+                <p style="text-align:center;margin:24px 0;">
+                    <a href="${escapeHtml(lien)}"
+                       style="display:inline-block;padding:12px 24px;background:#2f6d59;color:#fff;
+                              text-decoration:none;border-radius:8px;font-weight:600;">
+                        Consulter le passeport
+                    </a>
+                </p>
+                <p style="font-size:12px;color:#666;">Ou copiez-collez cette adresse : ${escapeHtml(lien)}</p>
+                <p style="color:#888;font-size:12px;">Email automatique — merci de ne pas répondre.</p>
+            `,
+        });
+
+        // 🧪 Repli hors production : le lien est journalisé pour rester exploitable sans SMTP.
+        const reponse = { message: envoye ? "Passeport envoyé par email." : "Email indisponible — lien de repli fourni.", sent: envoye };
+        if (!envoye) {
+            console.log(`🔗 [PASSEPORT] Envoi email impossible (SMTP absent). Lien pour ${destinataire} : ${lien}`);
+            if (!IS_PRODUCTION) reponse.fallback_link = lien;
+        }
+        return res.status(envoye ? 200 : 202).json(reponse);
+    } catch (err) {
+        console.error('Erreur envoi passeport :', err);
+        return res.status(500).json({ message: "Impossible d'envoyer le passeport." });
+    }
+});
+
 app.get('/api/stats/poses-mensuelles', authenticateToken, async (req, res) => {
     try {
         const { f_sysdoctor: sysdoctor, f_syspatient: syspatient } = req.user;

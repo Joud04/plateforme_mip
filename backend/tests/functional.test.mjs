@@ -400,14 +400,22 @@ test('Pose → décrément automatique du stock (implant + lot)', siServeur(asyn
 }));
 
 // S1.1 : patient créé mais NON activé → message clair (409) au lieu de "email inexistant" (404).
-test('request-otp : patient non activé → 409 needs_activation + email_sent exposé', siServeur(async (t) => {
+// 🔁 Contrat mis à jour : depuis le provisionnement automatique du compte à la création
+//    du dossier, un patient tout juste créé peut DEMANDER UN CODE immédiatement (200).
+//    Le 409 needs_activation reste le repli pour les dossiers historiques sans ligne `users`.
+test('request-otp : dossier fraîchement créé → code disponible (200) + email_sent exposé', siServeur(async (t) => {
     const em = `pat.na.${uniq}@test.local`;
     const cp = await api('POST', '/api/patients', { token: S.docToken, body: { prenom: 'Non', nom: 'Active', email: em, civility: 1, adresse: 'x', telephone: '0102030405', date_naissance: '1990-01-01', pays: 'France' } });
     if (cp.status !== 201) return t.skip('création patient KO');
     assert.equal(typeof cp.json.email_sent, 'boolean', 'la réponse patient expose email_sent');
     const r = await api('POST', '/api/patient/login/request-otp', { body: { email: em } });
-    assert.ok([409, 503].includes(r.status), `status=${r.status} ${JSON.stringify(r.json)}`);
-    if (r.status === 409) assert.equal(r.json.needs_activation, true, 'doit signaler needs_activation');
+    assert.ok([200, 503].includes(r.status), `status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+test('request-otp : email inconnu → 404 explicite (choix client, pas d’anti-énumération)', siServeur(async (t) => {
+    const r = await api('POST', '/api/patient/login/request-otp', { body: { email: `inconnu.${uniq}@test.local` } });
+    if (r.status === 503) return t.skip('migration login_otp non appliquée');
+    assert.equal(r.status, 404, `status=${r.status} ${JSON.stringify(r.json)}`);
 }));
 
 // ───────────────────── ACCÈS PAR ACTE (cloisonnement praticien) ─────────────────────
@@ -552,6 +560,152 @@ test('PUT /api/user/profile → 200', siServeur(async () => {
 test('PUT /api/user/profile username trop long → 400 (pas 500)', siServeur(async () => {
     const r = await api('PUT', '/api/user/profile', { token: S.docToken, body: { username: 'X'.repeat(40) } });
     assert.equal(r.status, 400, `attendu 400 (validation), reçu ${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+// ─────────── ACCÈS PATIENT : PROVISIONNEMENT AUTOMATIQUE DU COMPTE ───────────
+// 🎯 Ticket « Accès patient : pas d'accès même avec fiche patient créée ».
+//    La création d'un dossier doit provisionner immédiatement le compte d'accès
+//    (ligne `users` sans mot de passe) → la connexion par code fonctionne tout de
+//    suite, sans dépendre de la réception de l'email d'invitation.
+const patientAuto = { email: null, id: null };
+
+test('POST /api/patients → compte d’accès provisionné (account_provisioned)', siServeur(async () => {
+    patientAuto.email = `auto.${uniq}@test.local`;
+    const r = await api('POST', '/api/patients', {
+        token: S.docToken,
+        body: { prenom: 'Alice', nom: 'Auto', email: patientAuto.email, civility: 3, adresse: '5 rue de l’Accès', telephone: '0102030406', date_naissance: '1990-01-01', pays: 'France' },
+    });
+    assert.equal(r.status, 201, `création patient status=${r.status} ${JSON.stringify(r.json)}`);
+    patientAuto.id = r.json.id;
+    assert.equal(r.json.account_provisioned, true, 'le compte d’accès patient doit être provisionné à la création');
+}));
+
+test('Accès patient : request-otp accepte un dossier fraîchement créé (plus de 404/409)', siServeur(async (t) => {
+    if (!patientAuto.email) return t.skip('pas de patient auto');
+    const r = await api('POST', '/api/patient/login/request-otp', { body: { email: patientAuto.email } });
+    if (r.status === 503) return t.skip('migration login_otp non appliquée');
+    assert.equal(r.status, 200, `le patient doit pouvoir demander un code (reçu ${r.status} ${JSON.stringify(r.json)})`);
+}));
+
+test('Accès patient : login par mot de passe avant activation → 403 explicite (pas 500)', siServeur(async (t) => {
+    if (!patientAuto.email) return t.skip('pas de patient auto');
+    const r = await api('POST', '/api/login', { body: { email: patientAuto.email, password: 'NimporteQuoi2026!' } });
+    assert.equal(r.status, 403, `attendu 403 needs_activation, reçu ${r.status} ${JSON.stringify(r.json)}`);
+    assert.equal(r.json?.needs_activation, true);
+}));
+
+test('Accès patient : le compte provisionné voit son passeport global après activation', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de token patient');
+    // Le patient de setup a suivi le même chemin (provisionnement puis activation par invitation).
+    const r = await api('GET', `/api/patients/${S.patientId}`, { token: S.patientToken });
+    assert.equal(r.status, 200, 'le patient activé doit accéder à son dossier');
+    assert.ok(Array.isArray(r.json?.implants), 'historique global attendu');
+}));
+
+// ───────────────────────── ANNUAIRE DE CONTACTS ─────────────────────────
+// 🎯 Ticket « Contact : fiches contacts laboratoires et partenaires ».
+const contactCree = { id: null };
+
+test('POST /api/contacts (praticien) → 201', siServeur(async (t) => {
+    const r = await api('POST', '/api/contacts', {
+        token: S.docToken,
+        body: { type: 'laboratoire', first_name: 'Camille', last_name: 'Durand', company: `Labo ${uniq}`, email: `labo.${uniq}@test.local`, phone: '+33 1 84 80 00 00', note: 'Céramique' },
+    });
+    if (r.status === 503) return t.skip('migration contacts non appliquée');
+    assert.equal(r.status, 201, `status=${r.status} ${JSON.stringify(r.json)}`);
+    contactCree.id = r.json.id;
+}));
+
+test('POST /api/contacts sans nom ni laboratoire → 400', siServeur(async (t) => {
+    const r = await api('POST', '/api/contacts', { token: S.docToken, body: { type: 'laboratoire', first_name: 'Camille' } });
+    if (r.status === 503) return t.skip('migration contacts non appliquée');
+    assert.equal(r.status, 400, `validation attendue, reçu ${r.status}`);
+}));
+
+test('POST /api/contacts email invalide → 400', siServeur(async (t) => {
+    const r = await api('POST', '/api/contacts', { token: S.docToken, body: { company: 'Labo X', email: 'pas-un-email' } });
+    if (r.status === 503) return t.skip('migration contacts non appliquée');
+    assert.equal(r.status, 400);
+}));
+
+test('GET /api/contacts (praticien) → 200 et contient son contact', siServeur(async (t) => {
+    if (!contactCree.id) return t.skip('pas de contact');
+    const r = await api('GET', '/api/contacts', { token: S.docToken });
+    assert.equal(r.status, 200);
+    assert.ok(Array.isArray(r.json));
+    assert.ok(r.json.some(c => c.id === contactCree.id), 'le contact créé doit apparaître dans l’annuaire');
+}));
+
+test('PUT /api/contacts/:id (praticien propriétaire) → 200', siServeur(async (t) => {
+    if (!contactCree.id) return t.skip('pas de contact');
+    const r = await api('PUT', `/api/contacts/${contactCree.id}`, {
+        token: S.docToken,
+        body: { type: 'partenaire', last_name: 'Durand', company: `Labo ${uniq} (MAJ)`, email: `labo.${uniq}@test.local`, phone: '+33 1 84 80 00 01' },
+    });
+    assert.equal(r.status, 200, `status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+test('GET /api/contacts (patient) → 403 (annuaire réservé au cabinet)', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de token patient');
+    const r = await api('GET', '/api/contacts', { token: S.patientToken });
+    assert.equal(r.status, 403, `le patient ne doit pas accéder à l’annuaire (reçu ${r.status})`);
+}));
+
+test('GET /api/contacts (admin) → 200, superutilisateur non cloisonné', siServeur(async (t) => {
+    if (!contactCree.id) return t.skip('pas de contact');
+    const r = await api('GET', '/api/contacts', { token: S.adminToken });
+    assert.equal(r.status, 200);
+    assert.ok(r.json.some(c => c.id === contactCree.id), 'l’admin doit voir les contacts de tous les cabinets');
+}));
+
+test('DELETE /api/contacts/:id inexistant → 404', siServeur(async (t) => {
+    const r = await api('DELETE', '/api/contacts/99999999', { token: S.docToken });
+    if (r.status === 503) return t.skip('migration contacts non appliquée');
+    assert.equal(r.status, 404);
+}));
+
+test('DELETE /api/contacts/:id (propriétaire) → 200', siServeur(async (t) => {
+    if (!contactCree.id) return t.skip('pas de contact');
+    assert.equal((await api('DELETE', `/api/contacts/${contactCree.id}`, { token: S.docToken })).status, 200);
+}));
+
+// ─────────────────── ENVOI DU PASSEPORT PAR EMAIL ───────────────────
+// 🎯 Ticket « Passeport implantaire : envoyer par mail ».
+//    Sans SMTP en environnement de test, le backend répond 202 + lien de repli.
+test('POST /api/patients/:id/passport/send (praticien) → 200/202', siServeur(async () => {
+    const r = await api('POST', `/api/patients/${S.patientId}/passport/send`, {
+        token: S.docToken, body: { email: `labo.dest.${uniq}@test.local`, message: 'Prothèse à réaliser' },
+    });
+    assert.ok([200, 202].includes(r.status), `status=${r.status} ${JSON.stringify(r.json)}`);
+    assert.equal(typeof r.json?.sent, 'boolean');
+    if (r.status === 202) assert.ok(r.json.fallback_link, 'lien de repli attendu hors production');
+}));
+
+test('POST /api/patients/:id/passport/send email invalide → 400', siServeur(async () => {
+    const r = await api('POST', `/api/patients/${S.patientId}/passport/send`, { token: S.docToken, body: { email: 'pas-un-email' } });
+    assert.equal(r.status, 400);
+}));
+
+test('POST /api/patients/:id/passport/send sans token → 401', siServeur(async () => {
+    const r = await api('POST', `/api/patients/${S.patientId}/passport/send`, { body: { email: 'x@test.local' } });
+    assert.equal(r.status, 401);
+}));
+
+test('POST /api/patients/:id/passport/send (patient, SON dossier) → 200/202', siServeur(async (t) => {
+    if (!S.patientToken) return t.skip('pas de token patient');
+    const r = await api('POST', `/api/patients/${S.patientId}/passport/send`, { token: S.patientToken, body: { email: `perso.${uniq}@test.local` } });
+    assert.ok([200, 202].includes(r.status), `status=${r.status} ${JSON.stringify(r.json)}`);
+}));
+
+test('POST /api/patients/:id/passport/send (patient, dossier d’autrui) → 403', siServeur(async (t) => {
+    if (!S.patientToken || !patientAuto.id) return t.skip('pré-requis manquants');
+    const r = await api('POST', `/api/patients/${patientAuto.id}/passport/send`, { token: S.patientToken, body: { email: `x.${uniq}@test.local` } });
+    assert.equal(r.status, 403, `un patient ne doit pas diffuser le passeport d’un autre (reçu ${r.status})`);
+}));
+
+test('POST /api/patients/:id/passport/send (admin, tout dossier) → 200/202', siServeur(async () => {
+    const r = await api('POST', `/api/patients/${S.patientId}/passport/send`, { token: S.adminToken, body: { email: `admin.${uniq}@test.local` } });
+    assert.ok([200, 202].includes(r.status), `l’admin doit pouvoir transmettre tout passeport (reçu ${r.status})`);
 }));
 
 // ───────────────────────── NETTOYAGE ─────────────────────────
