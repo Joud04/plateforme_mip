@@ -253,6 +253,14 @@ export default function PatientDetail({ onOpenCmdK }) {
   const genererPasseport = async () => {
     try {
       const doc = new jsPDF();
+      // 🏷️ Métadonnées PDF (conformité / archivage).
+      doc.setProperties({
+        title: `Passeport implantaire — ${fullName || 'patient'}`,
+        subject: 'Traçabilité des dispositifs médicaux implantables (Règlement UE 2017/745 — MDR)',
+        author: 'My Implant Passport',
+        keywords: 'implant, dispositif médical, traçabilité, MDR, passeport',
+        creator: 'My Implant Passport',
+      });
       doc.setFontSize(18); doc.setTextColor(20); doc.text('Passeport Implantaire', 14, 22);
       doc.setFontSize(11); doc.setTextColor(60); doc.text(fullName || 'Patient', 14, 32);
       if (patient.date_birth) doc.text(`Né(e) le ${new Date(patient.date_birth).toLocaleDateString('fr-FR')}`, 14, 38);
@@ -268,18 +276,26 @@ export default function PatientDetail({ onOpenCmdK }) {
       doc.setFontSize(7.5); doc.setTextColor(120); doc.text('Scanner : ouvrir le dossier', 152, 59);
       autoTable(doc, {
         startY: 64,
-        head: [['Dent (FDI)', 'Lot', 'Date de pose', 'Péremption']],
+        head: [['Dent (FDI)', 'Implant (marque / réf.)', 'Dimensions', 'Lot', 'Pose', 'Péremption']],
         body: implants.length
           ? implants.map((im) => [
               im.tooth_palmer_number || '—',
+              [im.marque, im.reference].filter(Boolean).join(' ') || '—',
+              [im.diametre ? `Ø${im.diametre}` : null, im.longueur ? `L${im.longueur}` : null, im.taille].filter(Boolean).join(' ') || '—',
               im.batch_number || '—',
               im.date_treatment ? new Date(im.date_treatment).toLocaleDateString('fr-FR') : '—',
               im.expiry_date ? new Date(im.expiry_date).toLocaleDateString('fr-FR') : '—',
             ])
-          : [['—', 'Aucun implant tracé', '—', '—']],
-        styles: { fontSize: 9 },
+          : [['—', 'Aucun implant tracé', '—', '—', '—', '—']],
+        styles: { fontSize: 8.5 },
         headStyles: { fillColor: [47, 109, 89] },
       });
+      // ⚖️ Mentions légales + horodatage d'édition en pied de document.
+      const finalY = doc.lastAutoTable?.finalY || 64;
+      doc.setFontSize(7.5); doc.setTextColor(130);
+      doc.text('Dispositifs médicaux implantables — traçabilité conforme au Règlement (UE) 2017/745 (MDR).', 14, finalY + 10);
+      doc.text('Données de santé hébergées chez un Hébergeur de Données de Santé (HDS) agréé — conforme RGPD.', 14, finalY + 15);
+      doc.text(`Édité le ${new Date().toLocaleString('fr-FR')} · My Implant Passport`, 14, finalY + 20);
       doc.save(`passeport-implantaire-${(fullName || 'patient').replace(/\s+/g, '-')}.pdf`);
       push('Passeport implantaire généré.', { tone: 'success' });
     } catch (e) {
@@ -421,45 +437,59 @@ export default function PatientDetail({ onOpenCmdK }) {
                 Aucun implant tracé pour ce patient.
               </div>
             ) : (
-              <>
-                <div style={{
-                  display: 'grid', gridTemplateColumns: '60px 1.2fr 1fr 1fr 60px',
-                  padding: '10px 20px',
-                  fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500,
-                  borderBottom: '1px solid var(--border)', borderTop: '1px solid var(--border)',
-                  background: 'var(--surface-2)',
-                }}>
-                  <div>Dent</div>
-                  <div>Lot</div>
-                  <div>Date de pose</div>
-                  <div>Péremption</div>
-                  <div>Doc.</div>
-                </div>
-                {implants.map((imp, i) => (
-                  <div key={i} style={{
-                    display: 'grid', gridTemplateColumns: '60px 1.2fr 1fr 1fr 60px',
-                    padding: '14px 20px',
-                    fontSize: 13,
-                    borderBottom: i === implants.length - 1 ? 'none' : '1px solid var(--border)',
-                    alignItems: 'center',
-                  }}>
-                    <div className="num serif" style={{ fontSize: 18, fontWeight: 500, color: 'var(--accent)' }}>{imp.tooth_palmer_number || '—'}</div>
-                    <div className="mono" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.batch_number || '—'}</div>
-                    <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.date_treatment ? new Date(imp.date_treatment).toLocaleDateString('fr-FR') : '—'}</div>
-                    <div className="num" style={{ fontSize: 12, color: 'var(--ink-2)' }}>{imp.expiry_date ? new Date(imp.expiry_date).toLocaleDateString('fr-FR') : '—'}</div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                      {imp.attached_doc_url ? (
-                        <a href={`${API_URL}${imp.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" title="Voir le document" style={{ color: 'var(--accent)', display: 'inline-flex' }}>
-                          <Icon name="file" size={16} />
-                        </a>
-                      ) : (
-                        <span style={{ color: 'var(--ink-4)' }}>—</span>
-                      )}
-                      <DocVerificationBadge verification={imp.doc_verification} compact />
+              <div>
+                {/* 🔬 Fiche riche par acte : descriptif COMPLET de l'implant (marque, modèle,
+                       dimensions, famille, EAN14) + AUTORISATION octroyée (accès par acte). */}
+                {implants.map((imp, i) => {
+                  const dims = [
+                    imp.diametre ? `Ø ${imp.diametre}` : null,
+                    imp.longueur ? `L ${imp.longueur}` : null,
+                    imp.taille || null,
+                  ].filter(Boolean).join(' · ');
+                  const titre = [imp.marque, imp.reference].filter(Boolean).join(' ') || 'Implant';
+                  const acces = (imp.praticien_acte || '').trim();
+                  const meta = [
+                    ['N° de lot', imp.batch_number],
+                    ['Dimensions', dims],
+                    ['EAN14 / GTIN', imp.EAN14],
+                    ['Date de pose', imp.date_treatment ? new Date(imp.date_treatment).toLocaleDateString('fr-FR') : null],
+                    ['Péremption', imp.expiry_date ? new Date(imp.expiry_date).toLocaleDateString('fr-FR') : null],
+                    ['Autorisation (accès par acte)', acces ? `Dr ${acces}` : (imp.f_sysdoctor != null ? 'Praticien du cabinet' : 'Non partagé')],
+                  ];
+                  return (
+                    <div key={i} style={{ padding: '16px 20px', borderTop: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink-1)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span className="num serif" style={{ color: 'var(--accent)' }}>Dent {imp.tooth_palmer_number || '—'}</span>
+                            <span>{titre}</span>
+                            {imp.famille && (
+                              <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-3)', background: 'var(--surface-3)', borderRadius: 6, padding: '2px 8px' }}>{imp.famille}</span>
+                            )}
+                          </div>
+                          {imp.summary && <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 3 }}>{imp.summary}</div>}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end', flexShrink: 0 }}>
+                          {imp.attached_doc_url && (
+                            <a href={`${API_URL}${imp.attached_doc_url}?token=${localStorage.getItem('token')}`} target="_blank" rel="noreferrer" title="Voir le document" style={{ color: 'var(--accent)', display: 'inline-flex' }}>
+                              <Icon name="file" size={16} />
+                            </a>
+                          )}
+                          <DocVerificationBadge verification={imp.doc_verification} compact />
+                        </div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px 16px', marginTop: 12 }}>
+                        {meta.map(([label, val]) => (
+                          <div key={label}>
+                            <div style={{ fontSize: 10.5, color: 'var(--ink-4)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
+                            <div className="num" style={{ fontSize: 12.5, color: 'var(--ink-1)', marginTop: 2, wordBreak: 'break-word' }}>{val || '—'}</div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </>
+                  );
+                })}
+              </div>
             )}
           </Card>
 

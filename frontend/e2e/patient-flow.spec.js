@@ -81,6 +81,8 @@ test('Parcours patient : actes tracés, scan en contexte, document, passeport', 
 // 🚫 Accès patient : aucune auto-inscription proposée sur l'onglet Patient.
 test('Connexion : l’onglet Patient ne propose pas de créer un compte', async ({ page }) => {
   await page.goto('/login');
+  // Wording sobre et professionnel adapté à un portail de santé.
+  await expect(page.getByText(/Espace sécurisé de traçabilité et de gestion des dispositifs médicaux/i)).toBeVisible();
   await page.getByRole('button', { name: /^Patient$/ }).click();
   await expect(page.getByRole('link', { name: /Créer un compte/i })).toHaveCount(0);
   await expect(page.getByText(/créé par votre praticien/i)).toBeVisible();
@@ -109,4 +111,13 @@ test('Scanner : données affichées, stock masqué par défaut, relier patient v
   // Le dépliage optionnel révèle bien le formulaire de réception.
   await page.getByRole('button', { name: /Réceptionner ce lot au stock/i }).click();
   await expect(page.getByText(/Quantité reçue/i)).toBeVisible();
+});
+
+// 📄 Types de documents harmonisés : liste nettoyée (ancien « Certificat de Lot » retiré).
+test('Ajout document : liste des types harmonisée', async ({ page }) => {
+  await connecter(page, ADMIN);
+  await page.goto('/ajouter-documents');
+  const sel = page.locator('select').filter({ has: page.locator('option', { hasText: /Fiche de Pose/ }) }).first();
+  await expect(sel.locator('option', { hasText: /Compte-rendu opératoire/i })).toHaveCount(1);
+  await expect(sel.locator('option', { hasText: /^Certificat de Lot$/ })).toHaveCount(0);
 });

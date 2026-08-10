@@ -143,10 +143,10 @@ export default function Login({ onLogin }) {
 
           <div style={{ marginBottom: 36 }}>
             <h1 className="serif" style={{ fontSize: 40, lineHeight: 1.05, fontWeight: 500, color: 'var(--ink-1)', margin: '0 0 12px', letterSpacing: '-0.02em' }}>
-              Bon retour.
+              Connexion sécurisée
             </h1>
             <p style={{ color: 'var(--ink-3)', fontSize: 14.5, lineHeight: 1.55, margin: 0 }}>
-              Accédez à votre espace clinique sécurisé pour la traçabilité implantaire.
+              Espace sécurisé de traçabilité et de gestion des dispositifs médicaux implantables.
             </p>
           </div>
 

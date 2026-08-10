@@ -10,6 +10,7 @@ import { API_URL } from '../lib/api';
 export default function FichePoseModal({ open, patientId, patientName, onClose, onSuccess }) {
   const { push } = useToast();
   const [implants, setImplants] = useState([]);
+  const [manufacturers, setManufacturers] = useState([]);   // 🏭 marques répertoriées + à venir
   const [isUploading, setIsUploading] = useState(false);
   const [fichier, setFichier] = useState(null);
   const [formData, setFormData] = useState({
@@ -35,12 +36,17 @@ export default function FichePoseModal({ open, patientId, patientName, onClose, 
       try {
         const token = localStorage.getItem('token');
         const headers = { 'Authorization': `Bearer ${token}` };
-        const [resStock, resCat] = await Promise.all([
+        const [resStock, resCat, resMan] = await Promise.all([
           fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/implants/catalog`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/manufacturers`, { credentials: 'include', headers }),
         ]);
         const stock = resStock.ok ? await resStock.json() : [];
         const cat = resCat.ok ? await resCat.json() : [];
+        if (resMan.ok) {
+          const m = await resMan.json();
+          setManufacturers([...(m.indexed || []), ...(m.upcoming || [])]);
+        }
         const stockByImplantId = new Map();
         for (const s of stock) {
           if (s.implant_id && !stockByImplantId.has(s.implant_id)) stockByImplantId.set(s.implant_id, s);
@@ -191,7 +197,12 @@ export default function FichePoseModal({ open, patientId, patientName, onClose, 
           <div style={{ marginBottom: 16 }}>
             <label style={labelStyle}>Marque de l'implant *</label>
             <Input value={formData.marque} onChange={(e) => setFormData({ ...formData, marque: e.target.value })}
-              placeholder="Ex : Straumann, Nobel Biocare…" leading={<Icon name="box" size={14} />} required maxLength={100} />
+              placeholder="Ex : Straumann, Nobel Biocare…" leading={<Icon name="box" size={14} />} required maxLength={100}
+              list="marques-datalist-pose" />
+            {/* 🏭 Saisie assistée reliée aux fabricants répertoriés + à venir. */}
+            <datalist id="marques-datalist-pose">
+              {manufacturers.map((m) => <option key={m} value={m} />)}
+            </datalist>
           </div>
 
           {/* Lot + péremption */}

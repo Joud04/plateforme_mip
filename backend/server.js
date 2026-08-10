@@ -3891,15 +3891,29 @@ app.get('/api/patients/:id', authenticateToken, requireActiveSubscription, audit
         //    (patient_allx_implant.f_sysdoctor = lui). Le patient voit tout son
         //    historique global ; l'admin voit tout. Le lien patient_allx_doctor ne
         //    donne accès qu'à l'IDENTITÉ du patient, jamais aux actes d'un confrère.
+        // 🔬 Descriptif COMPLET de l'implant : on joint le catalogue (référence, marque,
+        //    modèle/description, dimensions si migration présente, famille) + le praticien
+        //    détenteur de l'acte (accès par acte) pour afficher les AUTORISATIONS octroyées.
+        const extraSel = featureFlags.implantExtraFields
+            ? ', i.marque, i.taille, i.diametre, i.longueur'
+            : '';
+        const selectImplants = `
+            SELECT pai.*, i.reference, i.summary, i.EAN14, f.reference AS famille${extraSel},
+                   TRIM(CONCAT(COALESCE(d.first_name, ''), ' ', COALESCE(d.last_name, ''))) AS praticien_acte
+              FROM patient_allx_implant pai
+              LEFT JOIN implants i        ON i.id = pai.f_sysimplant
+              LEFT JOIN implant_family f  ON f.id = i.f_implantfamily
+              LEFT JOIN doctors d         ON d.id = pai.f_sysdoctor
+             WHERE pai.f_syspatient = ?`;
         let implants;
         if (sysdoctor) {
             [implants] = await pool.query(
-                'SELECT * FROM patient_allx_implant WHERE f_syspatient = ? AND f_sysdoctor = ? ORDER BY date_treatment DESC',
+                `${selectImplants} AND pai.f_sysdoctor = ? ORDER BY pai.date_treatment DESC`,
                 [id, sysdoctor]
             );
         } else {
             [implants] = await pool.query(
-                'SELECT * FROM patient_allx_implant WHERE f_syspatient = ? ORDER BY date_treatment DESC',
+                `${selectImplants} ORDER BY pai.date_treatment DESC`,
                 [id]
             );
         }

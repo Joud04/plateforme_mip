@@ -358,6 +358,18 @@ test('POST /api/poses/:id/recheck → 200', siServeur(async (t) => {
     assert.ok([200, 404, 503].includes(r.status));
 }));
 
+// 🔬 Fiche patient enrichie : chaque acte expose le descriptif catalogue (référence…)
+//    et l'autorisation par acte (praticien_acte) — pour l'affichage détaillé + droits.
+test('GET /api/patients/:id : actes enrichis (référence catalogue + praticien_acte)', siServeur(async (t) => {
+    const det = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    assert.equal(det.status, 200);
+    const actes = det.json.implants || [];
+    if (actes.length === 0) return t.skip('aucun acte tracé');
+    const a = actes[0];
+    assert.ok('reference' in a, 'la jointure catalogue doit exposer reference');
+    assert.ok('praticien_acte' in a, 'l’autorisation par acte (praticien_acte) doit être exposée');
+}));
+
 // Fiche de Pose VALIDABLE SANS document + commentaire libre + décrément auto du stock.
 test('POST /api/upload-document (pose SANS fichier) → 200/201 + commentaire', siServeur(async (t) => {
     if (!S.implantId) return t.skip('pas d’implant');

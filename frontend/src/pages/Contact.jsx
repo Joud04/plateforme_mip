@@ -9,7 +9,7 @@ const MAX_MESSAGE = 1000;
 const EMAIL_SUPPORT = 'contact@myimplantpassport.com';
 // ⚙️ Numéro de support affiché sur la page Contact. Point de configuration unique :
 //    remplacer par le numéro de FKH ici (le lien tel: est dérivé automatiquement).
-const SUPPORT_PHONE = '+33 (0)1 84 80 00 00';
+const SUPPORT_PHONE = '04 72 00 00 00';
 const SUPPORT_PHONE_TEL = SUPPORT_PHONE.replace(/[^0-9+]/g, '');
 
 const CONTACT_VIDE = { type: 'laboratoire', first_name: '', last_name: '', company: '', email: '', phone: '', note: '' };

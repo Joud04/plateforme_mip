@@ -7,6 +7,18 @@ import { DocVerificationBadge } from '../components/DocVerification';
 import DentalChart from '../components/DentalChart';
 import { API_URL } from '../lib/api';
 
+// 📄 Liste canonique et harmonisée des types de documents (demande client : « revoir /
+//    nettoyer la liste »). ⚠️ « Fiche de Pose » DOIT rester exact : le backend le traite
+//    spécifiquement (création d'acte + décrément de stock).
+const TYPES_DOCUMENT = [
+  'Fiche de Pose',
+  'Radiographie (panoramique / rétro-alvéolaire)',
+  'Certificat de conformité / lot',
+  'Compte-rendu opératoire',
+  "Carte d'implant patient",
+  'Autre document médical',
+];
+
 export default function AjouterDocuments({ onOpenCmdK }) {
   const navigate = useNavigate();
   const { push } = useToast();
@@ -16,11 +28,13 @@ export default function AjouterDocuments({ onOpenCmdK }) {
   const patientParam = searchParams.get('patient') || '';
   const [patients, setPatients] = useState([]);
   const [implants, setImplants] = useState([]);
+  // 🏭 Fabricants (marques) répertoriés + à venir → alimente la saisie assistée du champ Marque.
+  const [manufacturers, setManufacturers] = useState([]);
   // 🔒 Modal de double validation (immutabilité des documents).
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [formData, setFormData] = useState({
     id_patient: patientParam,
-    type_document: 'Certificat de Lot',
+    type_document: 'Certificat de conformité / lot',
     // Champs de la pose à créer
     f_sysimplant: '',
     marque: '',
@@ -49,12 +63,18 @@ export default function AjouterDocuments({ onOpenCmdK }) {
         //   - patients du docteur
         //   - son stock (pour pré-remplir lot/péremption lors d'une pose)
         //   - catalogue complet (pour permettre de saisir une pose même sans stock reçu)
-        const [resP, resStock, resCat] = await Promise.all([
+        const [resP, resStock, resCat, resMan] = await Promise.all([
           fetch(`${API_URL}/api/patients`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/biomateriaux`, { credentials: 'include', headers }),
           fetch(`${API_URL}/api/implants/catalog`, { credentials: 'include', headers }),
+          fetch(`${API_URL}/api/manufacturers`, { credentials: 'include', headers }),
         ]);
         if (resP.ok) setPatients(await resP.json());
+        // 🏭 Marques : répertoriées (base) + à venir (curées) → saisie assistée du champ Marque.
+        if (resMan.ok) {
+          const m = await resMan.json();
+          setManufacturers([...(m.indexed || []), ...(m.upcoming || [])]);
+        }
 
         const stock = resStock.ok ? await resStock.json() : [];
         const cat   = resCat.ok   ? await resCat.json()   : [];
@@ -288,11 +308,7 @@ export default function AjouterDocuments({ onOpenCmdK }) {
             <div style={{ marginBottom: 18 }}>
               <label style={labelStyle}>Type de document</label>
               <select value={formData.type_document} onChange={(e) => setFormData({ ...formData, type_document: e.target.value })} style={selectStyle}>
-                <option value="Fiche de Pose">Fiche de Pose</option>
-                <option value="Radio">Radio (panoramique / rétro-alvéolaire)</option>
-                <option value="Certificat de Lot">Certificat de Lot</option>
-                <option value="Carte Patient">Carte Patient d'Implant</option>
-                <option value="Autre">Autre document médical</option>
+                {TYPES_DOCUMENT.map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
               <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6, lineHeight: 1.45 }}>
                 {requiertChampsImplant
@@ -395,7 +411,12 @@ export default function AjouterDocuments({ onOpenCmdK }) {
                 leading={<Icon name="box" size={14} />}
                 required={requiertChampsImplant}
                 maxLength={100}
+                list="marques-datalist"
               />
+              {/* 🏭 Saisie assistée reliée aux fabricants répertoriés + à venir. */}
+              <datalist id="marques-datalist">
+                {manufacturers.map((m) => <option key={m} value={m} />)}
+              </datalist>
               <p style={{ fontSize: 11.5, color: 'var(--ink-3)', marginTop: 6 }}>
                 Pré-remplie automatiquement d'après l'implant sélectionné — modifiable.
               </p>
