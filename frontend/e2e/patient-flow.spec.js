@@ -77,3 +77,14 @@ test('Parcours patient : actes tracés, scan en contexte, document, passeport', 
   await page.goto(`/passport/view/${patient.id}`);
   await expect(page.getByText(/[Pp]asseport/).first()).toBeVisible();
 });
+
+// 🚫 Accès patient : aucune auto-inscription proposée sur l'onglet Patient.
+test('Connexion : l’onglet Patient ne propose pas de créer un compte', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByRole('button', { name: /^Patient$/ }).click();
+  await expect(page.getByRole('link', { name: /Créer un compte/i })).toHaveCount(0);
+  await expect(page.getByText(/créé par votre praticien/i)).toBeVisible();
+  // L'onglet Praticien conserve bien le lien d'inscription.
+  await page.getByRole('button', { name: /^Praticien$/ }).click();
+  await expect(page.getByRole('link', { name: /Créer un compte/i })).toBeVisible();
+});

@@ -67,7 +67,7 @@ export default function Feedback({ onOpenCmdK }) {
         body: JSON.stringify(payload),
       });
       if (res.ok) {
-        push('Ticket envoyé. Notre équipe vous répondra rapidement.', { tone: 'success' });
+        push('Message envoyé. Notre équipe vous répondra rapidement.', { tone: 'success' });
         setSubject(''); setMessage(''); setRating(0);
         charger();
       } else {
@@ -175,8 +175,14 @@ export default function Feedback({ onOpenCmdK }) {
               }}
             />
 
+            {/* 📬 Destinataire explicite : l'utilisateur sait qui reçoit sa demande. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, color: 'var(--ink-3)', marginBottom: 12 }}>
+              <Icon name="mail" size={12} />
+              Votre message est transmis à l'équipe support MIP — <span className="mono">contact@myimplantpassport.com</span>
+            </div>
+
             <Button type="submit" disabled={envoiEnCours} leading={<Icon name="check" size={14} />} style={{ width: '100%' }}>
-              {envoiEnCours ? 'Envoi…' : 'Envoyer le ticket'}
+              {envoiEnCours ? 'Envoi…' : 'Envoyer'}
             </Button>
           </form>
         </Card>
@@ -184,14 +190,14 @@ export default function Feedback({ onOpenCmdK }) {
         <Card padded={false}>
           <div style={{ padding: '18px 20px', borderBottom: tickets.length > 0 ? '1px solid var(--border)' : 'none' }}>
             <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Historique</div>
-            <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2 }}>Mes tickets</div>
+            <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2 }}>Mes demandes</div>
           </div>
 
           {chargement ? (
             <div style={{ padding: 30, textAlign: 'center', color: 'var(--ink-3)' }}>Chargement…</div>
           ) : tickets.length === 0 ? (
             <div style={{ padding: 30, textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>
-              Aucun ticket pour le moment.
+              Aucune demande pour le moment.
             </div>
           ) : tickets.map((t) => {
             const s = STATUS_TONE[t.status] || STATUS_TONE.ouvert;

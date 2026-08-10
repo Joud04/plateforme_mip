@@ -271,6 +271,10 @@ const valider = (schema) => (req, res, next) => {
 
 // 📧 Helper d'envoi d'email — encapsule la conf Gmail.
 //    Retourne true si l'email a pu être envoyé, false sinon (sans throw : on ne casse pas le flux principal).
+// 📬 Destinataire unique des demandes d'aide / avis (page « Aide & Feedback ») —
+//    configurable par variable d'environnement, valeur par défaut = support MIP.
+const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'contact@myimplantpassport.com';
+
 async function envoyerEmail({ to, subject, html }) {
     if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
         console.warn("📭 GMAIL_USER ou GMAIL_APP_PASSWORD manquant — email non envoyé.");
@@ -2063,10 +2067,17 @@ async function provisionnerComptePatient({ patientId, email, prenom, nom }) {
         );
         if (dejaEmail.length > 0) return { cree: false, raison: 'email_deja_utilise' };
 
-        // users.username est UNIQUE et limité à 25 caractères → suffixe numérique en cas de collision.
+        // users.username est UNIQUE et limité à 25 caractères. Deux patients homonymes
+        // sont fréquents → la 2e tentative suffixe avec l'id du dossier, qui est unique
+        // par construction (un simple compteur finissait par épuiser ses essais).
         const base = `${prenom || ''} ${nom || ''}`.trim().slice(0, 25) || mail.split('@')[0].slice(0, 25);
-        for (let essai = 0; essai < 5; essai++) {
-            const username = essai === 0 ? base : `${base.slice(0, 22)}${essai + 1}`;
+        const suffixe = `-${patientId}`;
+        const candidats = [
+            base,
+            `${base.slice(0, 25 - suffixe.length)}${suffixe}`,
+            `patient${suffixe}`.slice(0, 25),
+        ];
+        for (const username of candidats) {
             try {
                 await pool.query(
                     'INSERT INTO users (username, email, password, f_syspatient) VALUES (?, ?, NULL, ?)',
@@ -3308,7 +3319,29 @@ app.post('/api/tickets', authenticateToken, valider(schemas.ticket), async (req,
             `INSERT INTO tickets (${cols.join(', ')}) VALUES (${vals.join(', ')})`,
             params
         );
-        res.status(201).json({ message: "Ticket envoyé. Notre équipe vous répondra rapidement.", id: result.insertId });
+        // 📧 Notification de l'équipe support — destinataire explicite et configurable
+        //    (SUPPORT_EMAIL), plus de zone d'ombre sur « qui reçoit quoi ».
+        //    Envoi non bloquant : la demande est déjà enregistrée en base.
+        const LIBELLE_TYPE = { bug: 'Bug signalé', question: 'Question', avis: 'Avis', autre: 'Autre demande' };
+        envoyerEmail({
+            to: SUPPORT_EMAIL,
+            subject: `[MIP · ${LIBELLE_TYPE[ticketType]}] ${subject.slice(0, 120)}`,
+            html: `
+                <p><strong>${escapeHtml(LIBELLE_TYPE[ticketType])}</strong> — demande n°${result.insertId}</p>
+                <p>De : ${escapeHtml(req.user.email || 'utilisateur inconnu')} (user #${req.user.id})</p>
+                ${noteValide ? `<p>Note : ${noteValide}/5</p>` : ''}
+                <p><strong>${escapeHtml(subject)}</strong></p>
+                <p style="white-space:pre-wrap;">${escapeHtml(message.slice(0, 5000))}</p>
+            `,
+        }).then((envoye) => {
+            if (!envoye) console.log(`📨 [SUPPORT] Demande #${result.insertId} (${ticketType}) de ${req.user.email} — email non envoyé, destinataire prévu : ${SUPPORT_EMAIL}`);
+        }).catch(() => {});
+
+        res.status(201).json({
+            message: "Message envoyé. Notre équipe vous répondra rapidement.",
+            id: result.insertId,
+            notified_to: SUPPORT_EMAIL,      // le front peut afficher le destinataire
+        });
     } catch (error) {
         console.error("Erreur création ticket :", error);
         res.status(500).json({ message: "Erreur serveur" });

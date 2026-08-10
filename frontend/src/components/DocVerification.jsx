@@ -111,6 +111,26 @@ const FIELD_LABEL = {
   tooth: 'Dent',
 };
 
+// 📖 Phrase d'explication du statut affiché — le badge seul était ambigu
+//    (« non vérifié » était lu comme « document invalide » par les praticiens).
+function explicationFor(v) {
+  switch (v.status) {
+    case 'ok':
+      return "Les informations lues sur le document correspondent à la saisie. Aucune action requise.";
+    case 'partial':
+      return "Une partie seulement des informations a pu être relue automatiquement. Le document reste valide : vérifiez visuellement les champs non confirmés.";
+    case 'lecture':
+      return "Document lu par OCR sans comparaison possible (aucune pose associée). Il est bien enregistré et conservé.";
+    case 'incoherent':
+      return "⚠️ Une information lue sur le document diffère de la saisie. Contrôlez le lot et la péremption avant de valider l'acte.";
+    case 'non_lisible':
+      return "Le contenu n'a pas pu être lu (scan de faible qualité, photo floue ou document manuscrit). Le document est conservé tel quel — la lecture automatique n'a simplement pas abouti.";
+    default:
+      // status 'erreur' → badge « Non vérifié »
+      return "Aucun contrôle automatique n'a pu être effectué (service d'analyse indisponible au moment du dépôt). Cela ne remet pas en cause la validité du document : il est archivé et opposable. Utilisez « Revérifier » pour relancer l'analyse.";
+  }
+}
+
 function VerificationPopover({ verification: v }) {
   const fields = ['batch_number', 'expiry_date', 'reference', 'tooth'];
   return (
@@ -135,6 +155,12 @@ function VerificationPopover({ verification: v }) {
         <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-3)' }}>
           {v.method || '—'}
         </div>
+      </div>
+
+      {/* 📖 Clarification du statut — « non vérifié » ne veut PAS dire « document refusé ».
+             Demande client : lever l'ambiguïté sur ce que le badge signifie réellement. */}
+      <div style={{ marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid var(--border)', fontSize: 11.5, color: 'var(--ink-2)', lineHeight: 1.5 }}>
+        {explicationFor(v)}
       </div>
 
       {fields.map((f) => {

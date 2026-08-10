@@ -271,9 +271,18 @@ export default function Login({ onLogin }) {
           </form>
           )}
 
+          {/* 🚫 Accès patient : aucune auto-inscription. L'espace patient est créé par le
+                praticien (lien d'activation) — la mention « Créer un compte » ne doit
+                donc jamais apparaître sur cet onglet. */}
           <div style={{ marginTop: 32, fontSize: 13, color: 'var(--ink-3)' }}>
-            Pas encore de compte ?{' '}
-            <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 500 }}>Créer un compte</Link>
+            {tab === 'patient' ? (
+              <>Votre espace est créé par votre praticien : utilisez le lien d'activation reçu par email, ou connectez-vous ci-dessus avec un code.</>
+            ) : (
+              <>
+                Pas encore de compte ?{' '}
+                <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 500 }}>Créer un compte</Link>
+              </>
+            )}
           </div>
 
           <div style={{ marginTop: 64, display: 'flex', gap: 16, fontSize: 11.5, color: 'var(--ink-4)' }}>

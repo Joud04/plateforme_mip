@@ -546,6 +546,16 @@ test('POST /api/tickets (avis + rating) → 201 + note restituée', siServeur(as
     if (avis.rating !== undefined && avis.rating !== null) assert.equal(Number(avis.rating), 4);
 }));
 
+// 📬 « Aide & contact » : le destinataire de la notification est explicite et
+//    la réponse ne parle plus de « ticket » côté utilisateur.
+test('POST /api/tickets → destinataire de notification exposé (notified_to)', siServeur(async (t) => {
+    const c = await api('POST', '/api/tickets', { token: S.docToken, body: { type: 'question', subject: `Question ${uniq}`, message: 'Comment exporter un passeport ?' } });
+    if (c.status === 503) return t.skip('migration tickets non appliquée');
+    assert.ok([200, 201].includes(c.status), `status=${c.status} ${JSON.stringify(c.json)}`);
+    assert.ok(c.json.notified_to && c.json.notified_to.includes('@'), 'le destinataire support doit être renvoyé');
+    assert.ok(!/ticket/i.test(c.json.message || ''), `le message utilisateur ne doit plus parler de « ticket » : ${c.json.message}`);
+}));
+
 // ───────────────────────── PROFIL ─────────────────────────
 test('GET /api/user/profile → 200', siServeur(async () => {
     assert.equal((await api('GET', '/api/user/profile', { token: S.docToken })).status, 200);

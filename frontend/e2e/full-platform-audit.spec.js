@@ -145,7 +145,25 @@ test.describe('Audit complet de la plateforme', () => {
     await page.getByRole('button', { name: /^Supprimer$/ }).first().click();
     await expect(page.getByText(labo)).toBeHidden();
 
-    // ── 9️⃣ Vue passeport global du patient ──────────────────────────────
+    // ── 9️⃣ Paramètres : thème/densité retirés, coordonnées + paiement présents ──
+    await page.goto('/parametres');
+    // Titre de section exact — « Mes coordonnées » matche aussi le bouton d'enregistrement.
+    await expect(page.getByText('Mes coordonnées', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Enregistrer mes coordonnées/i })).toBeVisible();
+    // 💳 La carte « Informations de paiement » (mandat SEPA) est réservée aux praticiens :
+    //    l'admin n'a pas d'abonnement, la section ne doit donc pas s'afficher pour lui.
+    await expect(page.getByText('Informations de paiement', { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/Thème de l'application/i)).toHaveCount(0);
+    await expect(page.getByText(/^Densité$/)).toHaveCount(0);
+
+    // ── 🔟 Aide & Feedback : plus de « ticket », destinataire explicite ──
+    await page.goto('/feedback');
+    await expect(page.getByRole('button', { name: /^Envoyer$/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Envoyer le ticket/i })).toHaveCount(0);
+    await expect(page.getByText(/Mes demandes/i)).toBeVisible();
+    await expect(page.getByText(/contact@myimplantpassport\.com/)).toBeVisible();
+
+    // ── 1️⃣1️⃣ Vue passeport global du patient ─────────────────────────────
     await page.goto(`/passport/view/${patient.id}`);
     await expect(page.getByText(/[Pp]asseport/).first()).toBeVisible();
 
