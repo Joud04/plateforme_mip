@@ -650,7 +650,7 @@ test('PUT /api/contacts/:id (praticien propriétaire) → 200', siServeur(async 
     if (!contactCree.id) return t.skip('pas de contact');
     const r = await api('PUT', `/api/contacts/${contactCree.id}`, {
         token: S.docToken,
-        body: { type: 'partenaire', last_name: 'Durand', company: `Labo ${uniq} (MAJ)`, email: `labo.${uniq}@test.local`, phone: '+33 1 84 80 00 01' },
+        body: { type: 'praticien', last_name: 'Durand', company: `Labo ${uniq} (MAJ)`, email: `labo.${uniq}@test.local`, phone: '+33 1 84 80 00 01' },
     });
     assert.equal(r.status, 200, `status=${r.status} ${JSON.stringify(r.json)}`);
 }));

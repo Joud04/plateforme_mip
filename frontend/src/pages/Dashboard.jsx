@@ -1,16 +1,13 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar, CartesianGrid } from 'recharts';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import Header, { PageHeader } from '../components/Header';
 import Icon from '../components/Icon';
-import { Button, Card, Sparkline, useToast } from '../components/primitives';
+import { Button, Card, Sparkline } from '../components/primitives';
 import { API_URL } from '../lib/api';
 
 export default function Dashboard({ onOpenCmdK }) {
   const navigate = useNavigate();
-  const { push } = useToast();
   const [stats, setStats] = useState({ patientsTotal: 0, posesTotal: 0, docsTotal: 0, docsVerifies: 0 });
   const [recentPatients, setRecentPatients] = useState([]);
   const [posesMensuelles, setPosesMensuelles] = useState([]);
@@ -71,69 +68,6 @@ export default function Dashboard({ onOpenCmdK }) {
   // 📈 Sparklines dérivées des vraies données (poses mensuelles renvoyées par l'API)
   const sparkPoses = posesMensuelles.map((p) => p.poses);
 
-  // 📥 Export PDF du rapport synthétique (KPIs + top implants + poses mensuelles)
-  const exporterRapport = () => {
-    if (chargement) {
-      push('Données encore en chargement, réessayez dans un instant.', { tone: 'warn' });
-      return;
-    }
-    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-    const dateExport = new Date().toLocaleString('fr-FR');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(18);
-    doc.text("Rapport d'activité — My Implant Passport", 14, 18);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
-    doc.setTextColor(100);
-    doc.text(`Édité le ${dateExport} · ${role} : ${displayName}`, 14, 24);
-    doc.setTextColor(0);
-
-    autoTable(doc, {
-      startY: 32,
-      head: [['Indicateur', 'Valeur']],
-      body: [
-        ['Patients suivis', String(stats.patientsTotal)],
-        ["Poses d'implants (12 mois)", String(stats.posesTotal)],
-        ['Documents tracés', String(stats.docsTotal)],
-        ['Documents vérifiés OCR', String(stats.docsVerifies)],
-      ],
-      styles: { fontSize: 10, cellPadding: 3 },
-      headStyles: { fillColor: [40, 80, 70], textColor: 255, fontStyle: 'bold' },
-      alternateRowStyles: { fillColor: [245, 247, 246] },
-    });
-
-    if (posesMensuelles.length > 0) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(12);
-      doc.text("Poses d'implants — 12 derniers mois", 14, doc.lastAutoTable.finalY + 12);
-      autoTable(doc, {
-        startY: doc.lastAutoTable.finalY + 16,
-        head: [['Mois', 'Nombre de poses']],
-        body: posesMensuelles.map((p) => [p.mois, String(p.poses)]),
-        styles: { fontSize: 10, cellPadding: 2.5 },
-        headStyles: { fillColor: [40, 80, 70], textColor: 255 },
-      });
-    }
-
-    if (topImplants.length > 0) {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(12);
-      doc.text("Top 5 références posées", 14, doc.lastAutoTable.finalY + 12);
-      autoTable(doc, {
-        startY: doc.lastAutoTable.finalY + 16,
-        head: [['Référence', 'Description', 'Poses']],
-        body: topImplants.map((t) => [t.reference || '—', (t.summary || '').slice(0, 60), String(t.nombre)]),
-        styles: { fontSize: 10, cellPadding: 2.5 },
-        headStyles: { fillColor: [40, 80, 70], textColor: 255 },
-      });
-    }
-
-    doc.save(`rapport-${new Date().toISOString().slice(0, 10)}.pdf`);
-    push("Rapport PDF généré.", { tone: 'success' });
-  };
-
   const today = new Date();
   const dayLabel = today.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -145,7 +79,6 @@ export default function Dashboard({ onOpenCmdK }) {
         subtitle={`${dayLabel} · ${role}`}
         actions={
           <>
-            <Button variant="secondary" leading={<Icon name="download" size={14} />} onClick={exporterRapport}>Exporter</Button>
             <Button variant="secondary" leading={<Icon name="scan" size={14} />} onClick={() => navigate('/scanner-implant')}>Scanner</Button>
             <Button leading={<Icon name="plus" size={14} />} onClick={() => navigate('/ajouter-patient')}>Nouveau patient</Button>
           </>
@@ -207,7 +140,7 @@ export default function Dashboard({ onOpenCmdK }) {
         </div>
 
         {/* KPI row */}
-        <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
+        <div className="grid-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
           <KpiCard
             label="Patients suivis"
             value={chargement ? '…' : stats.patientsTotal.toLocaleString('fr-FR')}
@@ -225,12 +158,6 @@ export default function Dashboard({ onOpenCmdK }) {
             value={chargement ? '…' : stats.docsTotal}
             delta="dossiers patients"
             trend="up" spark={sparkPoses} icon="file"
-          />
-          <KpiCard
-            label="Docs vérifiés OCR"
-            value={chargement ? '…' : (stats.docsTotal > 0 ? `${Math.round((stats.docsVerifies / stats.docsTotal) * 100)}%` : '—')}
-            delta={chargement ? '' : `${stats.docsVerifies}/${stats.docsTotal} document${stats.docsTotal > 1 ? 's' : ''}`}
-            trend="up" spark={sparkPoses} icon="shield-check"
           />
         </div>
 
@@ -306,8 +233,8 @@ export default function Dashboard({ onOpenCmdK }) {
           </Card>
         </div>
 
-        {/* Patients récents + Raccourcis */}
-        <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 16 }}>
+        {/* Patients récents */}
+        <div>
           <Card padded={false}>
             <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
@@ -353,19 +280,6 @@ export default function Dashboard({ onOpenCmdK }) {
               ))
             )}
           </Card>
-
-          <Card>
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Aujourd'hui</div>
-              <div className="serif" style={{ fontSize: 22, fontWeight: 500, marginTop: 2, letterSpacing: '-0.02em' }}>Activité</div>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <Stat label="Patients dans la base" value={chargement ? '…' : stats.patientsTotal} />
-              <Stat label="Poses d'implants (12 mois)" value={chargement ? '…' : stats.posesTotal} />
-              <Stat label="Documents tracés" value={chargement ? '…' : stats.docsTotal} />
-              <Stat label="Documents vérifiés OCR" value={chargement ? '…' : stats.docsVerifies} />
-            </div>
-          </Card>
         </div>
       </div>
     </div>
@@ -396,14 +310,5 @@ function KpiCard({ label, value, delta, trend, spark, icon, tone = 'accent', onC
         <Sparkline data={spark} color={tone === 'warn' ? 'var(--warn)' : 'var(--accent)'} width={88} height={32} />
       </div>
     </Card>
-  );
-}
-
-function Stat({ label, value, tone = 'default' }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', borderTop: '1px solid var(--border)' }}>
-      <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>{label}</span>
-      <span className="num" style={{ fontSize: 14, fontWeight: 600, color: tone === 'warn' ? 'var(--warn)' : 'var(--ink-1)' }}>{value}</span>
-    </div>
   );
 }

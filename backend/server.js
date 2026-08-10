@@ -242,7 +242,7 @@ const schemas = {
     }),
     // 📇 Annuaire de contacts (laboratoires / partenaires) — au moins une identité exploitable.
     contact: z.object({
-        type: z.enum(['laboratoire', 'partenaire', 'fournisseur', 'autre']).optional().default('laboratoire'),
+        type: z.enum(['laboratoire', 'praticien', 'fournisseur', 'autre']).optional().default('laboratoire'),
         first_name: z.string().max(60).optional().nullable(),
         last_name: z.string().max(60).optional().nullable(),
         company: z.string().max(120).optional().nullable(),

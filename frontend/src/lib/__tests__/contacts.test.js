@@ -109,6 +109,6 @@ describe('filtrerContacts', () => {
 
 describe('TYPES_CONTACT', () => {
   it('expose les types alignés sur le schéma backend', () => {
-    expect(TYPES_CONTACT.map((t) => t.value)).toEqual(['laboratoire', 'partenaire', 'fournisseur', 'autre']);
+    expect(TYPES_CONTACT.map((t) => t.value)).toEqual(['laboratoire', 'praticien', 'fournisseur', 'autre']);
   });
 });

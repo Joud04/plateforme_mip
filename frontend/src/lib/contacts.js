@@ -4,7 +4,7 @@
 
 export const TYPES_CONTACT = [
     { value: 'laboratoire', label: 'Laboratoire de prothèse' },
-    { value: 'partenaire', label: 'Partenaire' },
+    { value: 'praticien', label: 'Praticien' },
     { value: 'fournisseur', label: 'Fournisseur' },
     { value: 'autre', label: 'Autre' },
 ];

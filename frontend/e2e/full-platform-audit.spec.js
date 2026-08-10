@@ -163,7 +163,23 @@ test.describe('Audit complet de la plateforme', () => {
     await expect(page.getByText(/Mes demandes/i)).toBeVisible();
     await expect(page.getByText(/contact@myimplantpassport\.com/)).toBeVisible();
 
-    // ── 1️⃣1️⃣ Vue passeport global du patient ─────────────────────────────
+    // ── 1️⃣1️⃣ Page d'accueil épurée : plus de « Exporter » ni d'indicateur OCR ──
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: /^Nouveau patient$/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Exporter$/ })).toHaveCount(0);
+    await expect(page.getByText(/Docs vérifiés OCR/i)).toHaveCount(0);
+    // Le doublon « Activité » (Aujourd'hui) a été retiré.
+    await expect(page.getByText(/^Aujourd'hui$/)).toHaveCount(0);
+
+    // ── 1️⃣2️⃣ Annuaire : liste déroulante « Praticien » (plus de « Partenaire ») ──
+    await page.goto('/contact');
+    await page.getByRole('button', { name: /Nouveau contact/i }).click();
+    const selType = page.locator('select').first();
+    await expect(selType).toBeVisible();
+    await expect(selType.locator('option', { hasText: /Praticien/i })).toHaveCount(1);
+    await expect(selType.locator('option', { hasText: /^Partenaire$/i })).toHaveCount(0);
+
+    // ── 1️⃣3️⃣ Vue passeport global du patient ─────────────────────────────
     await page.goto(`/passport/view/${patient.id}`);
     await expect(page.getByText(/[Pp]asseport/).first()).toBeVisible();
 
