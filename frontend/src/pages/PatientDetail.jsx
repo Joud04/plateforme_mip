@@ -182,8 +182,32 @@ export default function PatientDetail({ onOpenCmdK }) {
 
   const fullName = `${patient.first_name || patient.prenom || ''} ${patient.last_name || patient.nom || ''}`.trim();
   const implants = patient.implants || [];
+  // 📄 Documents GÉNÉRAUX (hors pose) renvoyés par l'API — auparavant jamais affichés.
+  const documentsGeneraux = patient.documents || [];
+  // 📎 Liste unifiée pour le panneau « Documents » : documents attachés à un acte
+  //    (patient_allx_implant) + documents généraux (patient_documents). Sans cette
+  //    fusion, un document ajouté sans pose restait invisible sur la fiche patient.
+  const docsListe = [
+    ...implants
+      .filter((im) => im.attached_doc_url)
+      .map((im) => ({
+        key: `acte-${im.id}`,
+        url: im.attached_doc_url,
+        label: im.comment || 'Document de pose',
+        date: im.date_treatment,
+      })),
+    ...documentsGeneraux
+      .filter((d) => d.attached_doc_url)
+      .map((d) => ({
+        key: `doc-${d.id}`,
+        url: d.attached_doc_url,
+        label: d.comment || d.type_document || 'Document',
+        date: d.datetime_insert,
+      })),
+  ];
   // 🖼️ Documents de type image (panoramique / radio) → section imagerie en bas de page.
-  const imageDocs = implants.filter((im) => im.attached_doc_url && /\.(png|jpe?g)$/i.test(im.attached_doc_url));
+  //    On inclut les images qu'elles proviennent d'un acte OU d'un document général.
+  const imageDocs = [...implants, ...documentsGeneraux].filter((im) => im.attached_doc_url && /\.(png|jpe?g)$/i.test(im.attached_doc_url));
 
   // 📧 Envoie le passeport implantaire (lien sécurisé) à une adresse email — labo, patient,
   //    confrère. Sans SMTP configuré, le backend renvoie un lien de repli exploitable
@@ -484,7 +508,7 @@ export default function PatientDetail({ onOpenCmdK }) {
               <div>
                 <div style={{ fontSize: 11, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 500 }}>Documents</div>
                 <div className="serif" style={{ fontSize: 18, fontWeight: 500, marginTop: 4, letterSpacing: '-0.01em' }}>
-                  {implants.filter((im) => im.attached_doc_url).length} document(s)
+                  {docsListe.length} document(s)
                 </div>
               </div>
               {selectionDocs.size > 0 && (
@@ -499,14 +523,14 @@ export default function PatientDetail({ onOpenCmdK }) {
                 </Button>
               )}
             </div>
-            {implants.filter((im) => im.attached_doc_url).length === 0 ? (
+            {docsListe.length === 0 ? (
               <div style={{ fontSize: 12.5, color: 'var(--ink-3)', padding: '8px 0' }}>Aucun document attaché.</div>
             ) : (
-              implants.filter((im) => im.attached_doc_url).map((im, i) => {
-                const url = im.attached_doc_url;
+              docsListe.map((d, i) => {
+                const url = d.url;
                 const selected = selectionDocs.has(url);
                 return (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i === 0 ? 'none' : '1px solid var(--border)' }}>
+                  <div key={d.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: i === 0 ? 'none' : '1px solid var(--border)' }}>
                     <input
                       type="checkbox"
                       checked={selected}
@@ -519,8 +543,8 @@ export default function PatientDetail({ onOpenCmdK }) {
                         <Icon name="file" size={13} />
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{im.comment || 'Document'}</div>
-                        <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>{im.date_treatment ? new Date(im.date_treatment).toLocaleDateString('fr-FR') : ''}</div>
+                        <div style={{ fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.label}</div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>{d.date ? new Date(d.date).toLocaleDateString('fr-FR') : ''}</div>
                       </div>
                       <Icon name="download" size={13} stroke="var(--ink-3)" />
                     </a>

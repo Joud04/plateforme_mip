@@ -491,6 +491,25 @@ test('POST /api/upload-document (document général) puis recheck/delete', siSer
     }
 }));
 
+// 🐛 Correctif « documents invisibles » : un document GÉNÉRAL (hors pose) doit
+//    apparaître dans documents[] sur la fiche patient (avant : renvoyé nulle part).
+test('Fiche patient expose les documents généraux (documents[])', siServeur(async (t) => {
+    const form = new FormData();
+    form.append('id_patient', String(S.patientId));
+    form.append('type_document', 'Compte-rendu opératoire');
+    form.append('fichier', new Blob(['cr operatoire e2e'], { type: 'application/pdf' }), 'cr.pdf');
+    const up = await api('POST', '/api/upload-document', { token: S.docToken, form });
+    if (up.status === 503) return t.skip('migration patient_documents absente');
+    assert.ok([200, 201].includes(up.status), `upload status=${up.status} ${JSON.stringify(up.json)}`);
+    const det = await api('GET', `/api/patients/${S.patientId}`, { token: S.docToken });
+    assert.equal(det.status, 200);
+    assert.ok(Array.isArray(det.json.documents), 'la fiche patient doit exposer documents[]');
+    assert.ok(
+        det.json.documents.some((d) => (d.type_document || '').includes('Compte-rendu')),
+        'le document général ajouté doit être visible sur la fiche patient',
+    );
+}));
+
 // ───────────────────────── PATIENT (cloisonnement) ─────────────────────────
 test('Patient accède à SON dossier → 200', siServeur(async (t) => {
     if (!S.patientToken) return t.skip('pas de patient');

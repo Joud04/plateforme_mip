@@ -52,6 +52,11 @@ export default function ScannerImplant({ onOpenCmdK }) {
   const [patientQuery, setPatientQuery] = useState('');
   const [lierEnCours, setLierEnCours] = useState(false);
 
+  // 📦 Le bloc « Ajouter à mon stock » est MASQUÉ par défaut : le scan sert d'abord à
+  //    relier l'implant à la fiche patient (demande client). La réception au stock reste
+  //    accessible via un dépliage optionnel (le flux principal de réception est GestionStock).
+  const [stockOuvert, setStockOuvert] = useState(false);
+
   // 🔄 Charge le catalogue une fois pour pouvoir auto-matcher l'implant scanné.
   useEffect(() => {
     const charger = async () => {
@@ -257,7 +262,9 @@ export default function ScannerImplant({ onOpenCmdK }) {
     if (match) return match.id;
     if (modeCreation) return await upsertImplant(token);   // crée + renvoie l'id (ou null)
     if (formStock.f_sysimplant) return parseInt(formStock.f_sysimplant, 10);
-    push("Choisis l'implant correspondant dans la liste (ou crée-le) avant de relier.", { tone: 'warn' });
+    // Aucun implant résolu : on NE bloque PLUS le rattachement. La fiche de pose
+    // (AjouterDoc) laissera choisir l'implant dans sa propre liste — évite le
+    // message « choisir l'implant » sans liste affichée côté scanner.
     return null;
   };
 
@@ -267,9 +274,12 @@ export default function ScannerImplant({ onOpenCmdK }) {
     try {
       const token = localStorage.getItem('token');
       const iid = await resoudreImplantId(token);
-      if (!iid) return;
       setLierModalOpen(false);
-      navigate(`/ajouter-documents?patient=${patientId}&implant=${iid}`);
+      // Implant reconnu → pré-sélection dans la fiche de pose ; sinon on laisse la fiche
+      // de pose gérer le choix de l'implant (plus de dead-end « pas de liste »).
+      navigate(iid
+        ? `/ajouter-documents?patient=${patientId}&implant=${iid}`
+        : `/ajouter-documents?patient=${patientId}`);
     } finally {
       setLierEnCours(false);
     }
@@ -281,9 +291,8 @@ export default function ScannerImplant({ onOpenCmdK }) {
     try {
       const token = localStorage.getItem('token');
       const iid = await resoudreImplantId(token);
-      if (!iid) return;
       setLierModalOpen(false);
-      navigate(`/ajouter-patient?implant=${iid}`);
+      navigate(iid ? `/ajouter-patient?implant=${iid}` : `/ajouter-patient`);
     } finally {
       setLierEnCours(false);
     }
@@ -472,6 +481,18 @@ export default function ScannerImplant({ onOpenCmdK }) {
                   </div>
                 )}
 
+                {/* ✅ Détails de l'implant reconnu dans le catalogue — sans ça, « on ne voyait
+                       pas les données de l'implant » après un scan qui matche une référence. */}
+                {implantMatch && (
+                  <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--accent-bg)', border: '1px solid var(--accent-border)', borderRadius: 8 }}>
+                    <div style={{ fontSize: 11, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, marginBottom: 4 }}>Implant reconnu</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-1)' }}>{implantMatch.reference}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>
+                      {[implantMatch.marque, implantMatch.summary].filter(Boolean).join(' · ') || 'Aucun détail catalogue enregistré'}
+                    </div>
+                  </div>
+                )}
+
                 {/* Texte brut intégral (audit / debug) — replié visuellement */}
                 <details style={{ marginTop: 14 }}>
                   <summary style={{ fontSize: 11, color: 'var(--ink-3)', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -513,6 +534,13 @@ export default function ScannerImplant({ onOpenCmdK }) {
                 )}
               </div>
 
+              {!stockOuvert && (
+                <Button type="button" variant="secondary" leading={<Icon name="package" size={13} />} onClick={() => setStockOuvert(true)} style={{ width: '100%' }}>
+                  Réceptionner ce lot au stock (optionnel)
+                </Button>
+              )}
+
+              {stockOuvert && (
               <form onSubmit={ajouterAuStock}>
                 {/* 🔀 Toggle entre "Choisir un implant existant" et "Créer un nouvel implant" — uniquement
                     si on a un EAN14 inconnu, sinon on garde le simple select. */}
@@ -652,6 +680,7 @@ export default function ScannerImplant({ onOpenCmdK }) {
                   </Button>
                 </div>
               </form>
+              )}
             </Card>
           </div>
         )}

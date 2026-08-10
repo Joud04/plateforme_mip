@@ -88,3 +88,25 @@ test('Connexion : l’onglet Patient ne propose pas de créer un compte', async 
   await page.getByRole('button', { name: /^Praticien$/ }).click();
   await expect(page.getByRole('link', { name: /Créer un compte/i })).toBeVisible();
 });
+
+// 📷 Scanner : données de l'implant affichées, bloc « ajout stock » masqué par défaut,
+//    rattachement patient accessible (3 correctifs du module scan).
+test('Scanner : données affichées, stock masqué par défaut, relier patient visible', async ({ page }) => {
+  await connecter(page, ADMIN);
+  await page.goto('/scanner-implant');
+  // Saisie manuelle d'un QR JSON → déclenche l'analyse.
+  await page.getByPlaceholder(/"ref"/).fill('{"ref":"E2E-SCAN","lot":"L-E2E","exp":"2030-01-31"}');
+  await page.getByRole('button', { name: /^Analyser$/ }).click();
+  // Les données scannées sont visibles.
+  await expect(page.getByText(/Données scannées/i)).toBeVisible();
+  // Le bloc « Ajouter à mon stock » est MASQUÉ par défaut : bouton de dépliage présent,
+  // champ « N° de lot » absent tant qu'on n'a pas déplié.
+  await expect(page.getByRole('button', { name: /Réceptionner ce lot au stock/i })).toBeVisible();
+  // « Quantité reçue » n'existe que dans le formulaire de réception → absent tant que replié.
+  await expect(page.getByText(/Quantité reçue/i)).toHaveCount(0);
+  // Action prioritaire : relier à un patient.
+  await expect(page.getByRole('button', { name: /^Relier à un patient$/ })).toBeVisible();
+  // Le dépliage optionnel révèle bien le formulaire de réception.
+  await page.getByRole('button', { name: /Réceptionner ce lot au stock/i }).click();
+  await expect(page.getByText(/Quantité reçue/i)).toBeVisible();
+});

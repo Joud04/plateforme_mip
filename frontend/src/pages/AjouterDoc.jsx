@@ -194,6 +194,9 @@ export default function AjouterDocuments({ onOpenCmdK }) {
 
       const respJson = await response.json().catch(() => ({}));
 
+      // 🔙 Après ajout, on revient sur la FICHE PATIENT (et non sur la traçabilité globale)
+      //    dès qu'un patient est ciblé — le document doit y être visible immédiatement.
+      const retour = formData.id_patient ? `/patients/${formData.id_patient}` : '/tracabilite';
       if (response.ok) {
         if (respJson.verification) {
           setVerification(respJson.verification);
@@ -201,11 +204,11 @@ export default function AjouterDocuments({ onOpenCmdK }) {
             push("Document ajouté, mais incohérence détectée — vérifiez le détail.", { tone: 'warn' });
           } else {
             push('Document ajouté avec succès', { tone: 'success' });
-            setTimeout(() => navigate('/tracabilite'), 1500);
+            setTimeout(() => navigate(retour), 1500);
           }
         } else {
           push('Document ajouté avec succès', { tone: 'success' });
-          navigate('/tracabilite');
+          navigate(retour);
         }
       } else {
         push(respJson.message || "Erreur lors de l'envoi", { tone: 'danger' });

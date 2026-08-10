@@ -3904,7 +3904,27 @@ app.get('/api/patients/:id', authenticateToken, requireActiveSubscription, audit
             );
         }
 
-        res.json({ ...patient[0], implants });
+        // 📄 Documents GÉNÉRAUX (hors pose) — stockés dans patient_documents. Ils doivent
+        //    AUSSI remonter sur la fiche patient : sans ça, un document ajouté sans pose
+        //    n'apparaissait NULLE PART (bug « documents ajoutés invisibles »).
+        //    🔒 Cloisonnement identique aux actes : le praticien ne voit que ses propres
+        //    dépôts (f_sysdoctor = lui) ; le patient et l'admin voient tout le dossier.
+        let documents = [];
+        if (featureFlags.patientDocuments) {
+            if (sysdoctor) {
+                [documents] = await pool.query(
+                    'SELECT * FROM patient_documents WHERE f_syspatient = ? AND f_sysdoctor = ? ORDER BY datetime_insert DESC',
+                    [id, sysdoctor]
+                );
+            } else {
+                [documents] = await pool.query(
+                    'SELECT * FROM patient_documents WHERE f_syspatient = ? ORDER BY datetime_insert DESC',
+                    [id]
+                );
+            }
+        }
+
+        res.json({ ...patient[0], implants, documents });
     } catch (error) {
         res.status(500).json({ message: "Erreur serveur" });
     }

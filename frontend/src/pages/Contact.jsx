@@ -7,6 +7,10 @@ import { TYPES_CONTACT, validerContact, libelleContact, sousTitreContact, filtre
 
 const MAX_MESSAGE = 1000;
 const EMAIL_SUPPORT = 'contact@myimplantpassport.com';
+// ⚙️ Numéro de support affiché sur la page Contact. Point de configuration unique :
+//    remplacer par le numéro de FKH ici (le lien tel: est dérivé automatiquement).
+const SUPPORT_PHONE = '+33 (0)1 84 80 00 00';
+const SUPPORT_PHONE_TEL = SUPPORT_PHONE.replace(/[^0-9+]/g, '');
 
 const CONTACT_VIDE = { type: 'laboratoire', first_name: '', last_name: '', company: '', email: '', phone: '', note: '' };
 
@@ -281,7 +285,7 @@ export default function Contact({ onOpenCmdK }) {
             {/* Coordonnées directes */}
             <div className="grid-quick" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}>
               <Coord icon="mail" label="Email" value={EMAIL_SUPPORT} href={`mailto:${EMAIL_SUPPORT}`} />
-              <Coord icon="phone" label="Support téléphonique" value="+33 (0)1 84 80 00 00" href="tel:+33184800000" />
+              <Coord icon="phone" label="Support téléphonique" value={SUPPORT_PHONE} href={`tel:${SUPPORT_PHONE_TEL}`} />
             </div>
 
             {/* Formulaire de contact */}
